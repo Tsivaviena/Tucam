@@ -1,13 +1,18 @@
 package com.example.camera.ui
 
 import android.graphics.Matrix
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.util.Range
 import android.view.TextureView
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -82,10 +87,14 @@ private data class TransformCacheKey(
 fun CameraViewfinder(
   aspectRatio: AspectRatioOption,
   mode: CameraMode,
+  activeCameraId: String,
   showGrid: Boolean,
   turboEnabled: Boolean,
   turboMetrics: TurboFrameMetrics,
   focusPointNormalized: Pair<Float, Float>?,
+  detectedFaceCenter: Pair<Float, Float>?,
+  detectedFaceRadius: Pair<Float, Float>?,
+  portraitFNumber: Float,
   exposureSteps: Int,
   aeCompRange: Range<Int>,
   aeCompStep: Float,
@@ -97,6 +106,7 @@ fun CameraViewfinder(
   canPinchZoom: Boolean,
   onSurfaceAvailable: (SurfaceTexture) -> Unit,
   onSurfaceDestroyed: () -> Unit,
+  onScreenAspectMeasured: (Float) -> Unit,
   onTapToFocus: (Float, Float) -> Unit,
   onExposureChange: (Int, Boolean) -> Unit,
   onPinchZoom: (Float, Boolean) -> Unit,
@@ -112,6 +122,40 @@ fun CameraViewfinder(
   val latestOnTapToFocus by rememberUpdatedState(onTapToFocus)
   var isPinchingZoom by remember { mutableStateOf(false) }
 
+  val targetSubject = detectedFaceCenter ?: focusPointNormalized ?: (0.5f to 0.42f)
+  val targetRadius = detectedFaceRadius ?: (0.24f to 0.30f)
+  val smoothCx by animateFloatAsState(
+    targetValue = targetSubject.first,
+    animationSpec = spring(stiffness = Spring.StiffnessLow),
+    label = "bokeh_cx",
+  )
+  val smoothCy by animateFloatAsState(
+    targetValue = targetSubject.second,
+    animationSpec = spring(stiffness = Spring.StiffnessLow),
+    label = "bokeh_cy",
+  )
+  val smoothRx by animateFloatAsState(
+    targetValue = targetRadius.first,
+    animationSpec = spring(stiffness = Spring.StiffnessLow),
+    label = "bokeh_rx",
+  )
+  val smoothRy by animateFloatAsState(
+    targetValue = targetRadius.second,
+    animationSpec = spring(stiffness = Spring.StiffnessLow),
+    label = "bokeh_ry",
+  )
+  val shouldApplyShaderBokeh = mode == CameraMode.PORTRAIT && activeCameraId != "6" && portraitFNumber < 15.5f
+  val targetBlurRadius = if (shouldApplyShaderBokeh) {
+    ((4.8f / portraitFNumber.coerceIn(1.4f, 16f)) * 10.5f).coerceIn(0f, 34f)
+  } else {
+    0f
+  }
+  val smoothBlurRadius by animateFloatAsState(
+    targetValue = targetBlurRadius,
+    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+    label = "bokeh_blur_radius",
+  )
+
   BoxWithConstraints(
     modifier = modifier
       .fillMaxSize()
@@ -120,6 +164,10 @@ fun CameraViewfinder(
   ) {
     val maxW = maxWidth
     val maxH = maxHeight
+    val screenAspect = if (maxW > 0.dp && maxH > 0.dp) maxW.value / maxH.value else (9f / 19.5f)
+    LaunchedEffect(screenAspect) {
+      onScreenAspectMeasured(screenAspect)
+    }
     val targetRatio = aspectRatio.ratioValue
     val (targetW, targetH) = if (targetRatio != null && maxW > 0.dp && maxH > 0.dp) {
       val maxRatio = maxW.value / maxH.value
@@ -226,25 +274,55 @@ fun CameraViewfinder(
           }
         },
         update = { view ->
+          // Read animW/animH so matrix updates continuously during aspect-ratio transitions
+          @Suppress("UNUSED_VARIABLE")
+          val wTrigger = animW.value
+          @Suppress("UNUSED_VARIABLE")
+          val hTrigger = animH.value
           if (view.width > 0 && view.height > 0) {
             applyCenterCropTransformIfChanged(view, view.width, view.height, previewSize)
           }
+          applyPortraitBokehEffect(
+            view = view,
+            blurRadius = smoothBlurRadius,
+            subjectCenterX = smoothCx,
+            subjectCenterY = smoothCy,
+            subjectRadiusX = smoothRx,
+            subjectRadiusY = smoothRy,
+          )
         },
         modifier = Modifier.fillMaxSize(),
       )
 
-      // Portrait subtle depth vignette
+      // Portrait live subject / face focus frame + subtle optical falloff
       if (mode == CameraMode.PORTRAIT) {
         Box(
           modifier = Modifier
             .fillMaxSize()
             .background(
               Brush.radialGradient(
-                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)),
-                radius = 950f,
+                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
+                radius = 980f,
               )
             )
         )
+        detectedFaceCenter?.let { (fx, fy) ->
+          val rx = detectedFaceRadius?.first ?: 0.2f
+          val ry = detectedFaceRadius?.second ?: 0.25f
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val boxW = (rx * 1.4f * size.width).coerceIn(54.dp.toPx(), size.width * 0.6f)
+            val boxH = (ry * 1.4f * size.height).coerceIn(64.dp.toPx(), size.height * 0.6f)
+            val left = (fx * size.width - boxW / 2f).coerceIn(8f, size.width - boxW - 8f)
+            val top = (fy * size.height - boxH / 2f).coerceIn(8f, size.height - boxH - 8f)
+            drawRoundRect(
+              color = LeicaAmber.copy(alpha = 0.85f),
+              topLeft = Offset(left, top),
+              size = Size(boxW, boxH),
+              cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+              style = Stroke(width = 1.6.dp.toPx()),
+            )
+          }
+        }
       }
 
       // Rule of Thirds Grid strictly confined inside the clipped viewfinder frame
@@ -498,4 +576,99 @@ private fun applyCenterCropTransformIfChanged(
 
   matrix.setScale(sx, sy, centerX, centerY)
   view.setTransform(matrix)
+}
+
+private const val PORTRAIT_BOKEH_AGSL = """
+uniform shader content;
+uniform float2 resolution;
+uniform float2 focusCenter;
+uniform float2 focusRadius;
+uniform float blurRadius;
+
+half4 sampleTap(float2 coord, float2 off, float r, inout float wSum) {
+    half4 s = content.eval(coord + off * r);
+    half luma = dot(s.rgb, half3(0.299, 0.587, 0.114));
+    float w = 1.0 + float(luma) * 0.70;
+    wSum += w;
+    return s * w;
+}
+
+half4 main(float2 fragCoord) {
+    if (blurRadius <= 0.5) {
+        return content.eval(fragCoord);
+    }
+    float2 res = max(resolution, float2(1.0, 1.0));
+    float2 uv = fragCoord / res;
+    float2 d = (uv - focusCenter) / max(focusRadius, float2(0.08, 0.08));
+    float dist = length(d);
+    float mask = smoothstep(0.72, 1.78, dist);
+    if (mask <= 0.01) {
+        return content.eval(fragCoord);
+    }
+    float r = blurRadius * mask;
+    half4 acc = content.eval(fragCoord);
+    float wSum = 1.0;
+    acc += sampleTap(fragCoord, float2( 0.35,  0.00), r, wSum);
+    acc += sampleTap(fragCoord, float2(-0.24,  0.34), r, wSum);
+    acc += sampleTap(fragCoord, float2( 0.04, -0.50), r, wSum);
+    acc += sampleTap(fragCoord, float2( 0.36,  0.47), r, wSum);
+    acc += sampleTap(fragCoord, float2(-0.65, -0.14), r, wSum);
+    acc += sampleTap(fragCoord, float2( 0.54, -0.49), r, wSum);
+    acc += sampleTap(fragCoord, float2(-0.18,  0.77), r, wSum);
+    acc += sampleTap(fragCoord, float2(-0.46, -0.71), r, wSum);
+    acc += sampleTap(fragCoord, float2( 0.89,  0.09), r, wSum);
+    acc += sampleTap(fragCoord, float2(-0.79,  0.48), r, wSum);
+    acc += sampleTap(fragCoord, float2( 0.31, -0.90), r, wSum);
+    acc += sampleTap(fragCoord, float2( 0.34,  0.94), r, wSum);
+    return acc / wSum;
+}
+"""
+
+private var cachedBokehShader: Any? = null
+private var bokehShaderFailed: Boolean = false
+
+private fun applyPortraitBokehEffect(
+  view: TextureView,
+  blurRadius: Float,
+  subjectCenterX: Float,
+  subjectCenterY: Float,
+  subjectRadiusX: Float,
+  subjectRadiusY: Float,
+) {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+  if (blurRadius <= 0.6f || view.width <= 0 || view.height <= 0 || bokehShaderFailed) {
+    runCatching { view.setRenderEffect(null) }
+    return
+  }
+  applyPortraitBokehEffectApi33(
+    view = view,
+    blurRadius = blurRadius,
+    subjectCenterX = subjectCenterX,
+    subjectCenterY = subjectCenterY,
+    subjectRadiusX = subjectRadiusX,
+    subjectRadiusY = subjectRadiusY,
+  )
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun applyPortraitBokehEffectApi33(
+  view: TextureView,
+  blurRadius: Float,
+  subjectCenterX: Float,
+  subjectCenterY: Float,
+  subjectRadiusX: Float,
+  subjectRadiusY: Float,
+) {
+  runCatching {
+    val shader = (cachedBokehShader as? RuntimeShader)
+      ?: RuntimeShader(PORTRAIT_BOKEH_AGSL).also { cachedBokehShader = it }
+    shader.setFloatUniform("resolution", view.width.toFloat(), view.height.toFloat())
+    shader.setFloatUniform("focusCenter", subjectCenterX.coerceIn(0.1f, 0.9f), subjectCenterY.coerceIn(0.1f, 0.9f))
+    shader.setFloatUniform("focusRadius", subjectRadiusX.coerceIn(0.14f, 0.45f), subjectRadiusY.coerceIn(0.18f, 0.55f))
+    shader.setFloatUniform("blurRadius", blurRadius.coerceIn(0f, 36f))
+    view.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
+  }.onFailure {
+    bokehShaderFailed = true
+    runCatching { view.setRenderEffect(null) }
+  }
 }

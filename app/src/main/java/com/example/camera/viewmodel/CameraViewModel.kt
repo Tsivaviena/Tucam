@@ -45,6 +45,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   private var recordingTimerJob: Job? = null
   private var focusDismissJob: Job? = null
   private var lastRearLens: TucanaLens = TucanaLens.MAIN
+  private var measuredScreenAspect: Float? = null
 
   private val engine = TucanaCameraEngine(
     context = application,
@@ -67,6 +68,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     },
     onTurboMetrics = { metrics ->
       _uiState.update { it.copy(turboMetrics = metrics) }
+    },
+    onFaceSubjectUpdated = { center, radius ->
+      _uiState.update {
+        if (it.detectedFaceCenter == center && it.detectedFaceRadius == radius) it
+        else it.copy(detectedFaceCenter = center, detectedFaceRadius = radius)
+      }
     },
     onError = { err ->
       _uiState.update { it.copy(cameraError = err, isCapturing = false) }
@@ -200,20 +207,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateZoomRatio(zoom: Float, dragging: Boolean, openWheel: Boolean = dragging) {
     val state = _uiState.value
     if (state.mode == CameraMode.PRO || state.selectedLens == TucanaLens.SELFIE) return
-    val usingSat = state.settings.useLogicalSat && state.capabilities.activeCameraId == "10"
-    val minZoom = when {
-      usingSat -> 0.6f
-      state.capabilities.activeCameraId == "3" -> 0.6f
-      state.capabilities.activeCameraId == "0" -> 1.0f
-      else -> state.selectedLens.defaultZoomRatio.coerceAtLeast(1.0f)
-    }
-    val maxZoom = when {
-      usingSat -> state.capabilities.zoomRange.endInclusive.coerceAtLeast(30f)
-      state.capabilities.activeCameraId == "3" -> 6.0f
-      else -> state.capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
-    }
-    val clamped = zoom.coerceIn(minZoom, maxZoom)
-    val nextLens = if (usingSat) {
+    val bounds = com.example.camera.engine.CameraCharacteristicsHelper.computeUiZoomBounds(
+      activeCameraId = state.capabilities.activeCameraId,
+      capabilities = state.capabilities,
+    )
+    val clamped = zoom.coerceIn(bounds.start, bounds.endInclusive)
+    val usingLogical = state.capabilities.activeCameraId == "10" || state.capabilities.activeCameraId == "6"
+    val nextLens = if (usingLogical) {
       when {
         clamped < 0.85f -> TucanaLens.ULTRA_WIDE
         clamped < 1.65f -> TucanaLens.MAIN
@@ -234,6 +234,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
     syncEngineConfig()
+  }
+
+  fun updatePortraitFNumber(fNumber: Float) {
+    _uiState.update { it.copy(portraitFNumber = fNumber.coerceIn(1.4f, 16.0f)) }
+    syncEngineConfig()
+  }
+
+  fun updateScreenAspect(aspect: Float) {
+    if (aspect in 0.35f..0.75f && kotlin.math.abs((measuredScreenAspect ?: 0f) - aspect) > 0.005f) {
+      measuredScreenAspect = aspect
+      syncEngineConfig()
+    }
   }
 
   fun cycleFlash() {
@@ -469,6 +481,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       flashMode = s.flashMode,
       hdrMode = s.hdrMode,
       aspectRatio = s.aspectRatio,
+      screenAspect = measuredScreenAspect,
+      fNumber = s.portraitFNumber,
       enable108Mp = s.is108MpEnabled,
       exposureSteps = s.exposureCompensationSteps,
       proParams = s.proParams,

@@ -31,6 +31,7 @@ import com.example.camera.model.AspectRatioOption
 import com.example.camera.model.CameraMode
 import com.example.camera.model.FlashMode
 import com.example.camera.model.HdrMode
+import com.example.camera.model.PortraitBokehConfig
 import com.example.camera.model.ProOutputFormat
 import com.example.camera.model.ProParameters
 import com.example.camera.model.SensorCapabilities
@@ -51,6 +52,7 @@ class TucanaCameraEngine(
   private val onMediaSaved: (Uri, Boolean) -> Unit,
   private val onStatusMessage: (String?) -> Unit,
   private val onTurboMetrics: (TurboFrameMetrics) -> Unit,
+  private val onFaceSubjectUpdated: (Pair<Float, Float>?, Pair<Float, Float>?) -> Unit,
   private val onError: (String?) -> Unit,
 ) {
   companion object {
@@ -106,22 +108,28 @@ class TucanaCameraEngine(
   private var currentFlash: FlashMode = FlashMode.AUTO
   private var currentHdr: HdrMode = HdrMode.AUTO
   private var currentRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3
+  private var fullScreenAspect: Float? = null
+  private var portraitFNumber: Float = 2.0f
   private var is108Mp: Boolean = false
   private var exposureCompSteps: Int = 0
   private var currentProParams: ProParameters = ProParameters()
   private var proOutputFormat: ProOutputFormat = ProOutputFormat.RAW_AND_JPEG
   private var videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_60
   private var turboEnabled: Boolean = true
-  private var useLogicalSat: Boolean = false
+  private var useLogicalSat: Boolean = true
   private var deviceOrientationDeg: Int = 0
 
   private var rawFallbackDisabled: Boolean = false
   private var highRes108Tier: Int = 0
+  private var mainRecoveryAttempts: Int = 0
 
   private var pendingCaptureResult: TotalCaptureResult? = null
   private var pendingRawImage: Image? = null
   private var pendingRawName: String = "RAW"
   private var lastTurboTsMs: Long = 0L
+  private var lastFaceDispatchMs: Long = 0L
+  private var portraitSubjectCenter: Pair<Float, Float> = 0.5f to 0.42f
+  private var portraitSubjectRadius: Pair<Float, Float> = 0.24f to 0.30f
 
   fun attachPreviewSurface(surfaceTexture: SurfaceTexture) {
     cameraHandler.post {
@@ -161,6 +169,8 @@ class TucanaCameraEngine(
     flashMode: FlashMode,
     hdrMode: HdrMode,
     aspectRatio: AspectRatioOption,
+    screenAspect: Float?,
+    fNumber: Float,
     enable108Mp: Boolean,
     exposureSteps: Int,
     proParams: ProParameters,
@@ -181,17 +191,30 @@ class TucanaCameraEngine(
       val activeOrPendingId = pendingOpenCameraId ?: currentCameraId
       val cameraIdChanged = resolvedId != null && resolvedId != activeOrPendingId
 
+      // Aspect ratio toggles (4:3, 16:9, Plein) no longer rebuild CameraCaptureSession!
       val needsSessionRebuild =
         currentMode != mode ||
-          currentRatio != aspectRatio ||
           is108Mp != enable108Mp ||
           proOutputFormat != proFormat ||
           videoQuality != videoOption ||
           turboEnabled != enableTurbo
 
+      val needsRepeatingUpdate =
+        currentLens != lens ||
+          currentZoomRatio != zoomRatio ||
+          isZoomWheelDragging != isZoomDragging ||
+          currentFlash != flashMode ||
+          currentHdr != hdrMode ||
+          portraitFNumber != fNumber ||
+          exposureCompSteps != exposureSteps ||
+          currentProParams != proParams
+
       if (is108Mp != enable108Mp || cameraIdChanged) highRes108Tier = 0
       if (currentMode != mode || currentLens != lens || proOutputFormat != proFormat) {
         rawFallbackDisabled = false
+      }
+      if (currentMode != mode && mode != CameraMode.PORTRAIT) {
+        onFaceSubjectUpdated(null, null)
       }
 
       currentMode = mode
@@ -201,6 +224,8 @@ class TucanaCameraEngine(
       currentFlash = flashMode
       currentHdr = hdrMode
       currentRatio = aspectRatio
+      fullScreenAspect = screenAspect
+      portraitFNumber = fNumber
       is108Mp = enable108Mp
       exposureCompSteps = exposureSteps
       currentProParams = proParams
@@ -217,7 +242,7 @@ class TucanaCameraEngine(
         // Camera switch in flight; onOpened/onClosed will pick up the updated state.
       } else if (needsSessionRebuild) {
         createCaptureSessionLocked()
-      } else {
+      } else if (needsRepeatingUpdate) {
         scheduleRepeatingPreviewLocked()
       }
     }
@@ -225,6 +250,9 @@ class TucanaCameraEngine(
 
   fun triggerTapToFocus(normX: Float, normY: Float) {
     cameraHandler.post {
+      if (currentMode == CameraMode.PORTRAIT) {
+        portraitSubjectCenter = normX.coerceIn(0.12f, 0.88f) to normY.coerceIn(0.12f, 0.88f)
+      }
       val device = cameraDevice ?: return@post
       val session = captureSession ?: return@post
       val chars = currentCharacteristics ?: return@post
@@ -621,6 +649,16 @@ class TucanaCameraEngine(
                 pendingOpenGen = openGeneration.incrementAndGet()
                 scheduleCloseWatchdogLocked(pendingOpenGen)
               }
+            } else if ((error == CameraDevice.StateCallback.ERROR_CAMERA_DEVICE ||
+                error == CameraDevice.StateCallback.ERROR_CAMERA_IN_USE ||
+                error == CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE) &&
+              mainRecoveryAttempts < 2
+            ) {
+              mainRecoveryAttempts += 1
+              Log.w(TAG, "Recovering camera $targetId from error=$error (attempt $mainRecoveryAttempts)")
+              pendingOpenCameraId = targetId
+              pendingOpenGen = openGeneration.incrementAndGet()
+              scheduleCloseWatchdogLocked(pendingOpenGen)
             } else {
               onError("Erreur Camera2 ($error) sur le capteur $targetId")
             }
@@ -661,7 +699,11 @@ class TucanaCameraEngine(
   private fun ensurePreviewSurfaceLocked(previewSize: Size): Surface? {
     val st = previewSurfaceTexture ?: return null
     val existing = previewSurface
-    if (existing != null && existing.isValid && configuredPreviewSize == previewSize) {
+    if (existing != null && existing.isValid) {
+      if (configuredPreviewSize != previewSize) {
+        runCatching { st.setDefaultBufferSize(previewSize.width, previewSize.height) }
+        configuredPreviewSize = previewSize
+      }
       return existing
     }
     runCatching { st.setDefaultBufferSize(previewSize.width, previewSize.height) }
@@ -681,11 +723,11 @@ class TucanaCameraEngine(
     closeSessionOnlyLocked()
     releaseReadersLocked()
 
-    val previewSize = CameraCharacteristicsHelper.choosePreviewSize(chars, currentRatio)
+    val previewSize = CameraCharacteristicsHelper.choosePreviewSize(chars)
     val pSurface = ensurePreviewSurfaceLocked(previewSize) ?: return
 
     val jpegSize = CameraCharacteristicsHelper.chooseJpegSize(
-      chars, currentRatio, is108Mp, highResTier = highRes108Tier
+      chars, AspectRatioOption.RATIO_4_3, is108Mp, highResTier = highRes108Tier
     )
     val resLabel = CameraCharacteristicsHelper.formatResolutionLabel(jpegSize)
     onCapabilitiesUpdated(
@@ -709,9 +751,23 @@ class TucanaCameraEngine(
           val buf = it.planes[0].buffer
           val bytes = ByteArray(buf.remaining())
           buf.get(bytes)
+          val bokehCfg = if (currentMode == CameraMode.PORTRAIT && activeId != "6") {
+            PortraitBokehConfig(
+              fNumber = portraitFNumber,
+              subjectCenterX = portraitSubjectCenter.first,
+              subjectCenterY = portraitSubjectCenter.second,
+              subjectRadiusX = portraitSubjectRadius.first,
+              subjectRadiusY = portraitSubjectRadius.second,
+            )
+          } else {
+            null
+          }
           val uri = mediaRepo.saveJpeg(
-            bytes,
-            mediaRepo.createTimestampName(if (is108Mp) "IMG_108MP" else "IMG"),
+            bytes = bytes,
+            baseName = mediaRepo.createTimestampName(if (is108Mp) "IMG_108MP" else "IMG"),
+            targetAspectRatio = currentRatio,
+            fullScreenAspect = fullScreenAspect,
+            portraitBokeh = bokehCfg,
           )
           onStatusMessage(null)
           if (uri != null) {
@@ -800,6 +856,7 @@ class TucanaCameraEngine(
           runCatching { session.close() }
           return
         }
+        mainRecoveryAttempts = 0
         captureSession = session
         updateRepeatingPreviewLocked()
       }
@@ -839,6 +896,55 @@ class TucanaCameraEngine(
     }
   }
 
+  private val previewCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+    override fun onCaptureCompleted(
+      session: CameraCaptureSession,
+      request: CaptureRequest,
+      result: TotalCaptureResult,
+    ) {
+      if (currentMode != CameraMode.PORTRAIT) return
+      val now = System.currentTimeMillis()
+      if (now - lastFaceDispatchMs < 90L) return
+      lastFaceDispatchMs = now
+
+      val chars = currentCharacteristics ?: return
+      val active = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+      val faces = result.get(android.hardware.camera2.CaptureResult.STATISTICS_FACES)
+      if (faces.isNullOrEmpty()) {
+        onFaceSubjectUpdated(null, null)
+        return
+      }
+      val primary = faces.maxByOrNull { it.bounds.width().toLong() * it.bounds.height().toLong() } ?: return
+      val aw = active.width().toFloat().coerceAtLeast(1f)
+      val ah = active.height().toFloat().coerceAtLeast(1f)
+      val rawCx = (primary.bounds.centerX() - active.left) / aw
+      val rawCy = (primary.bounds.centerY() - active.top) / ah
+      val rawRx = (primary.bounds.width() / aw).coerceIn(0.12f, 0.45f)
+      val rawRy = (primary.bounds.height() / ah).coerceIn(0.12f, 0.45f)
+      val isFront = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
+      val sensorOrient = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+      val (ux, uy, rx, ry) = when (sensorOrient) {
+        90 -> {
+          val x = if (isFront) rawCy else (1f - rawCy)
+          val y = rawCx
+          arrayOf(x, y, rawRy, rawRx)
+        }
+        270 -> {
+          val x = if (isFront) (1f - rawCy) else rawCy
+          val y = 1f - rawCx
+          arrayOf(x, y, rawRy, rawRx)
+        }
+        180 -> arrayOf(1f - rawCx, 1f - rawCy, rawRx, rawRy)
+        else -> arrayOf(rawCx, rawCy, rawRx, rawRy)
+      }
+      val center = ux.coerceIn(0.12f, 0.88f) to uy.coerceIn(0.12f, 0.88f)
+      val radius = (rx * 1.15f).coerceIn(0.18f, 0.44f) to (ry * 1.25f).coerceIn(0.22f, 0.52f)
+      portraitSubjectCenter = center
+      portraitSubjectRadius = radius
+      onFaceSubjectUpdated(center, radius)
+    }
+  }
+
   private fun updateRepeatingPreviewLocked() {
     val device = cameraDevice ?: return
     val session = captureSession ?: return
@@ -855,7 +961,11 @@ class TucanaCameraEngine(
       builder.addTarget(pSurface)
       turboReader?.surface?.takeIf { it.isValid }?.let { builder.addTarget(it) }
       applyCommonParams(builder, chars, isStillCapture = false)
-      session.setRepeatingRequest(builder.build(), null, cameraHandler)
+      session.setRepeatingRequest(
+        builder.build(),
+        if (currentMode == CameraMode.PORTRAIT) previewCaptureCallback else null,
+        cameraHandler,
+      )
     }.onFailure { err ->
       Log.w(TAG, "Repeating request update failed: ${err.message}")
     }
@@ -866,7 +976,7 @@ class TucanaCameraEngine(
     chars: CameraCharacteristics,
     isStillCapture: Boolean,
   ) {
-    if (currentCameraId == "10") {
+    if (currentCameraId == "10" || currentCameraId == "6") {
       XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.SMOOTH_TRANSITION_ENABLED, 1)
       XiaomiVendorTags.setByte(
         builder,
@@ -876,16 +986,13 @@ class TucanaCameraEngine(
       )
     }
 
-    // Compute zoom relative to active physical sensor when GCam direct sensor locking is active
+    // Compute zoom relative to active physical or logical sensor
     val effectiveZoom = when {
       currentMode == CameraMode.PRO -> 1.0f
-      currentCameraId == "10" -> currentZoomRatio.coerceAtLeast(0.6f)
-      currentCameraId == currentLens.physicalId && currentLens.defaultZoomRatio > 1.0f -> {
-        (currentZoomRatio / currentLens.defaultZoomRatio).coerceAtLeast(1.0f)
-      }
-      currentCameraId == "3" && currentLens == TucanaLens.ULTRA_WIDE -> {
-        (currentZoomRatio / 0.6f).coerceAtLeast(1.0f)
-      }
+      currentCameraId == "10" || currentCameraId == "6" -> currentZoomRatio.coerceAtLeast(1.0f)
+      currentCameraId == "5" -> (currentZoomRatio / 5.0f).coerceAtLeast(1.0f)
+      currentCameraId == "2" -> (currentZoomRatio / 2.0f).coerceAtLeast(1.0f)
+      currentCameraId == "3" && currentLens == TucanaLens.ULTRA_WIDE -> (currentZoomRatio / 0.6f).coerceAtLeast(1.0f)
       currentCameraId == "4" && currentLens == TucanaLens.MACRO -> 1.0f
       else -> currentZoomRatio.coerceAtLeast(1.0f)
     }
@@ -896,18 +1003,19 @@ class TucanaCameraEngine(
       null
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRange != null &&
-      (currentCameraId == "10" || effectiveZoom < 1.0f || zoomRange.lower < 1.0f)
-    ) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRange != null) {
       builder.set(
         CaptureRequest.CONTROL_ZOOM_RATIO,
         effectiveZoom.coerceIn(zoomRange.lower, zoomRange.upper),
       )
     } else {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRange != null) {
-        builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1.0f.coerceIn(zoomRange.lower, zoomRange.upper))
-      }
       applyCropRegionZoom(builder, chars, effectiveZoom)
+    }
+
+    if (currentZoomRatio >= 5.0f && currentMode != CameraMode.PRO) {
+      XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.SUPER_RESOLUTION_ENABLED, 1)
+    } else {
+      XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.SUPER_RESOLUTION_ENABLED, 0)
     }
 
     // GCam-inspired high-quality ISP pipeline on still captures & HDR modes
@@ -933,6 +1041,20 @@ class TucanaCameraEngine(
       }
     }
 
+    if (currentMode == CameraMode.PORTRAIT) {
+      val fdModes = chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
+      val bestFd = when {
+        fdModes?.contains(CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE) == true ->
+          CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE
+        fdModes?.contains(CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL) == true ->
+          CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL
+        else -> null
+      }
+      if (bestFd != null) {
+        builder.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, bestFd)
+      }
+    }
+
     XiaomiVendorTags.setByte(
       builder,
       chars,
@@ -949,6 +1071,12 @@ class TucanaCameraEngine(
       builder,
       chars,
       XiaomiVendorTags.BOKEH_ENABLED,
+      if (currentMode == CameraMode.PORTRAIT) 1 else 0,
+    )
+    XiaomiVendorTags.setByte(
+      builder,
+      chars,
+      XiaomiVendorTags.SUPERPORTRAIT_ENABLED,
       if (currentMode == CameraMode.PORTRAIT) 1 else 0,
     )
     XiaomiVendorTags.setByte(

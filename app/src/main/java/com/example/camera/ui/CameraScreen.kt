@@ -25,7 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.camera.engine.CameraCharacteristicsHelper
 import com.example.camera.model.CameraMode
 import com.example.camera.model.TucanaLens
 import com.example.ui.theme.DeepSlateSurface
@@ -135,18 +140,12 @@ fun CameraScreen(
       )
     } else {
       Box(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        val usingSat = uiState.settings.useLogicalSat && uiState.capabilities.activeCameraId == "10"
-        val effectiveMinZoom = when {
-          usingSat -> 0.6f
-          uiState.capabilities.activeCameraId == "3" -> 0.6f
-          uiState.capabilities.activeCameraId == "0" -> 1.0f
-          else -> uiState.selectedLens.defaultZoomRatio.coerceAtLeast(1.0f)
-        }
-        val effectiveMaxZoom = when {
-          usingSat -> uiState.capabilities.zoomRange.endInclusive.coerceAtLeast(30f)
-          uiState.capabilities.activeCameraId == "3" -> 6.0f
-          else -> uiState.capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
-        }
+        val zoomBounds = CameraCharacteristicsHelper.computeUiZoomBounds(
+          activeCameraId = uiState.capabilities.activeCameraId,
+          capabilities = uiState.capabilities,
+        )
+        val effectiveMinZoom = zoomBounds.start
+        val effectiveMaxZoom = zoomBounds.endInclusive
         val canZoom = uiState.mode != CameraMode.PRO &&
           uiState.selectedLens != TucanaLens.SELFIE &&
           uiState.selectedLens != TucanaLens.MACRO
@@ -155,10 +154,14 @@ fun CameraScreen(
         CameraViewfinder(
           aspectRatio = uiState.aspectRatio,
           mode = uiState.mode,
+          activeCameraId = uiState.capabilities.activeCameraId,
           showGrid = uiState.settings.showGrid,
           turboEnabled = uiState.settings.turboEnabled,
           turboMetrics = uiState.turboMetrics,
           focusPointNormalized = uiState.focusPointNormalized,
+          detectedFaceCenter = uiState.detectedFaceCenter,
+          detectedFaceRadius = uiState.detectedFaceRadius,
+          portraitFNumber = uiState.portraitFNumber,
           exposureSteps = uiState.exposureCompensationSteps,
           aeCompRange = uiState.capabilities.aeCompRange,
           aeCompStep = uiState.capabilities.aeCompStep,
@@ -170,6 +173,7 @@ fun CameraScreen(
           canPinchZoom = canZoom,
           onSurfaceAvailable = { st -> viewModel.attachSurface(st) },
           onSurfaceDestroyed = { viewModel.detachSurface() },
+          onScreenAspectMeasured = viewModel::updateScreenAspect,
           onTapToFocus = { nx, ny -> viewModel.tapToFocus(nx, ny) },
           onExposureChange = { steps, dragging -> viewModel.updateExposureCompensation(steps, dragging) },
           onPinchZoom = { ratio, dragging ->
@@ -233,6 +237,18 @@ fun CameraScreen(
               onUpdateShutter = viewModel::updateProShutter,
               onUpdateFocus = viewModel::updateProFocus,
               onUpdateWb = viewModel::updateProWb,
+            )
+          }
+
+          AnimatedVisibility(
+            visible = uiState.mode == CameraMode.PORTRAIT && !uiState.isRecording,
+            enter = fadeIn(),
+            exit = fadeOut(),
+          ) {
+            PortraitApertureBar(
+              currentFNumber = uiState.portraitFNumber,
+              onSelectFNumber = viewModel::updatePortraitFNumber,
+              modifier = Modifier.padding(bottom = 8.dp),
             )
           }
 
@@ -370,6 +386,50 @@ private fun PermissionOnboarding(
           text = stringResource(R.string.perm_settings),
           style = MaterialTheme.typography.labelLarge,
           color = PureWhite,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun PortraitApertureBar(
+  currentFNumber: Float,
+  onSelectFNumber: (Float) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val stops = listOf(1.4f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f)
+  Row(
+    modifier = modifier
+      .clip(RoundedCornerShape(22.dp))
+      .background(Color(0x99101218))
+      .padding(horizontal = 10.dp, vertical = 5.dp)
+      .testTag("portrait_aperture_bar"),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(
+      imageVector = Icons.Outlined.BlurOn,
+      contentDescription = stringResource(R.string.cd_portrait_bokeh),
+      tint = LeicaAmber,
+      modifier = Modifier.size(16.dp),
+    )
+    Spacer(modifier = Modifier.width(2.dp))
+    stops.forEach { stop ->
+      val active = kotlin.math.abs(currentFNumber - stop) < 0.15f
+      Box(
+        modifier = Modifier
+          .clip(RoundedCornerShape(12.dp))
+          .background(if (active) LeicaAmber else Color.White.copy(alpha = 0.12f))
+          .clickable { onSelectFNumber(stop) }
+          .padding(horizontal = 8.dp, vertical = 4.dp)
+          .testTag("portrait_f_${stop.toString().replace('.', '_')}"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "f/${stop}",
+          style = MaterialTheme.typography.labelSmall,
+          color = if (active) Color.Black else PureWhite,
         )
       }
     }

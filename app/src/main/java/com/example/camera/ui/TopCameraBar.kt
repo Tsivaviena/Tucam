@@ -234,7 +234,7 @@ fun TopCameraBar(
 
     AnimatedVisibility(
       visible = state.isRecording || state.statusBanner != null || highResText != null ||
-        state.mode == CameraMode.PRO ||
+        state.mode == CameraMode.PRO || state.mode == CameraMode.PORTRAIT ||
         (state.turboMetrics.libraryLoaded && state.settings.turboEnabled) || showAuxHint,
       enter = fadeIn(),
       exit = fadeOut(),
@@ -290,6 +290,26 @@ fun TopCameraBar(
           ) {
             Text(
               text = highResText,
+              style = MaterialTheme.typography.labelSmall,
+              color = LeicaAmber,
+            )
+          }
+        }
+        state.mode == CameraMode.PORTRAIT -> {
+          val bokehLabel = if (state.capabilities.activeCameraId == "6") {
+            "Bokeh Dual-Cam (ID 6) • f/${state.portraitFNumber}"
+          } else {
+            "Bokeh Live GPU • f/${state.portraitFNumber}"
+          }
+          Box(
+            modifier = Modifier
+              .padding(top = 4.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(Color.Black.copy(alpha = 0.52f))
+              .padding(horizontal = 12.dp, vertical = 4.dp),
+          ) {
+            Text(
+              text = bokehLabel,
               style = MaterialTheme.typography.labelSmall,
               color = LeicaAmber,
             )

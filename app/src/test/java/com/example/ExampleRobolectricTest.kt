@@ -97,4 +97,34 @@ class ExampleRobolectricTest {
     assertEquals(1202, crop5x.width())
     assertEquals(902, crop5x.height())
   }
+
+  @Test
+  fun `computeUiZoomBounds unlocks 50x on SAT 10, Bokeh 6, and Tele 5x while keeping 10x on Main 0`() {
+    val helper = com.example.camera.engine.CameraCharacteristicsHelper
+    val baseCaps = SensorCapabilities(
+      zoomRange = 1.0f..10.0f,
+      availableIds = listOf("0", "1", "2", "3", "4", "5", "6", "10"),
+    )
+
+    val satBounds = helper.computeUiZoomBounds("10", baseCaps.copy(activeCameraId = "10", zoomRange = 0.6f..50f))
+    assertEquals(0.6f, satBounds.start, 0.001f)
+    assertEquals(50.0f, satBounds.endInclusive, 0.001f)
+
+    val bokehBounds = helper.computeUiZoomBounds("6", baseCaps.copy(activeCameraId = "6", zoomRange = 1.0f..50f))
+    assertEquals(0.6f, bokehBounds.start, 0.001f)
+    assertEquals(50.0f, bokehBounds.endInclusive, 0.001f)
+
+    val tele5xBounds = helper.computeUiZoomBounds("5", baseCaps.copy(activeCameraId = "5", zoomRange = 1.0f..10f))
+    assertEquals(5.0f, tele5xBounds.start, 0.001f)
+    assertEquals(50.0f, tele5xBounds.endInclusive, 0.001f)
+
+    val tele2xBounds = helper.computeUiZoomBounds("2", baseCaps.copy(activeCameraId = "2", zoomRange = 1.0f..10f))
+    assertEquals(2.0f, tele2xBounds.start, 0.001f)
+    assertEquals(20.0f, tele2xBounds.endInclusive, 0.001f)
+
+    val mainBounds = helper.computeUiZoomBounds("0", baseCaps.copy(activeCameraId = "0", zoomRange = 1.0f..10f))
+    assertEquals(1.0f, mainBounds.start, 0.001f)
+    assertEquals(10.0f, mainBounds.endInclusive, 0.001f)
+  }
 }
+

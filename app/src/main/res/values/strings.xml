@@ -21,6 +21,7 @@
     <string name="cd_last_photo">Dernier média capturé</string>
     <string name="cd_macro">Objectif Macro</string>
     <string name="cd_close">Fermer</string>
+    <string name="cd_portrait_bokeh">Ouverture Bokeh Portrait</string>
 
     <!-- Labels -->
     <string name="label_108mp">108 MP</string>
@@ -56,7 +57,7 @@
     <string name="settings_video_title">Qualité vidéo</string>
     <string name="settings_grid_title">Grille des tiers</string>
     <string name="settings_sat_title">Routage SAT Logique (MIUI ID 10)</string>
-    <string name="settings_sat_desc">Désactivé (recommandé, style GCam) : verrouille chaque capteur physique (0.6x/1x/2x/5x) directement sans transition SAT.</string>
+    <string name="settings_sat_desc">Activé par défaut : transition optique 1x → 2x → 5x → 50x sur Snapcam/Aperture. Désactivez pour verrouiller chaque capteur physiquement (style GCam).</string>
     <string name="settings_turbo_title">Mode Turbo (C++ JNI)</string>
     <string name="settings_turbo_desc">Affiche l\'histogramme et le surlignage de netteté si libtucana_turbo.so est chargée.</string>
     <string name="settings_turbo_loaded">Bibliothèque détectée et active</string>

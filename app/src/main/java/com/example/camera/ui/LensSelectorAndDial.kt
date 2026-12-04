@@ -155,7 +155,7 @@ fun LensSelectorAndDial(
         val labelText = when {
           isSelected && canUseZoomWheel && lens != TucanaLens.MACRO &&
             kotlin.math.abs(zoomRatio - lens.defaultZoomRatio) > 0.08f -> {
-            String.format("%.1fx", zoomRatio)
+            if (zoomRatio >= 9.95f) "${zoomRatio.roundToInt()}x" else String.format("%.1fx", zoomRatio)
           }
           else -> lens.shortLabel
         }
@@ -227,6 +227,8 @@ private fun SemiCircularZoomDial(
       .padding(top = 8.dp, bottom = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
+    val presets = listOf(1f, 2f, 5f, 10f, 25f, 50f).filter { it >= minZoom - 0.05f && it <= maxZoom + 0.05f }
+
     Row(
       modifier = Modifier
         .fillMaxWidth()
@@ -234,9 +236,17 @@ private fun SemiCircularZoomDial(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Spacer(modifier = Modifier.size(32.dp))
       Text(
-        text = String.format("%.1fx", effectiveDisplayZoom),
+        text = if (maxZoom >= 49f) "50x OPT+HYB" else "MAX ${maxZoom.roundToInt()}x",
+        style = MaterialTheme.typography.labelSmall,
+        color = OpticalGray,
+      )
+      Text(
+        text = if (effectiveDisplayZoom >= 10f && kotlin.math.abs(effectiveDisplayZoom - effectiveDisplayZoom.roundToInt()) < 0.08f) {
+          "${effectiveDisplayZoom.roundToInt()}x"
+        } else {
+          String.format("%.1fx", effectiveDisplayZoom)
+        },
         style = MaterialTheme.typography.titleMedium,
         color = LeicaAmber,
       )
@@ -253,6 +263,39 @@ private fun SemiCircularZoomDial(
           tint = OpticalGray,
           modifier = Modifier.size(16.dp),
         )
+      }
+    }
+
+    if (presets.size >= 2) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        presets.forEach { preset ->
+          val active = kotlin.math.abs(effectiveDisplayZoom - preset) < (if (preset >= 10f) 0.8f else 0.25f)
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(10.dp))
+              .background(if (active) LeicaAmber else Color.White.copy(alpha = 0.12f))
+              .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                dragZoom = preset.coerceIn(minZoom, maxZoom)
+                onZoomChange(dragZoom, false, true)
+              }
+              .padding(horizontal = 8.dp, vertical = 4.dp)
+              .testTag("zoom_preset_${preset.roundToInt()}x"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "${preset.roundToInt()}x",
+              style = MaterialTheme.typography.labelSmall,
+              color = if (active) Color.Black else PureWhite,
+            )
+          }
+        }
       }
     }
 

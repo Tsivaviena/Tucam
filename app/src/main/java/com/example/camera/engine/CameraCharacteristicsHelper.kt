@@ -38,7 +38,7 @@ object CameraCharacteristicsHelper {
 
   fun discoverReachableIds(cameraManager: CameraManager): List<String> {
     val listed = runCatching { cameraManager.cameraIdList.toList() }.getOrElse { emptyList() }
-    val extras = listOf("2", "3", "4", "5", "10").filter { id ->
+    val extras = listOf("2", "3", "4", "5", "6", "10").filter { id ->
       id !in listed && !isCameraBlocked(id) && probedIdsCache.getOrPut(id) {
         runCatching { cameraManager.getCameraCharacteristics(id) }.isSuccess
       }
@@ -52,7 +52,7 @@ object CameraCharacteristicsHelper {
     cameraManager: CameraManager,
     mode: CameraMode,
     lens: TucanaLens,
-    useLogicalSat: Boolean = false,
+    useLogicalSat: Boolean = true,
   ): String? {
     val available = discoverReachableIds(cameraManager)
     if (available.isEmpty()) return null
@@ -79,6 +79,16 @@ object CameraCharacteristicsHelper {
       return findMainBackFallback(cameraManager, available)
     }
 
+    if (mode == CameraMode.PORTRAIT) {
+      // Dedicated Xiaomi Back Bokeh dual/multi-cam logical device (role 60)
+      if ("6" in available && (lens == TucanaLens.MAIN || lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X)) {
+        return "6"
+      }
+      if (useLogicalSat && "10" in available) return "10"
+      if (lens.physicalId in available) return lens.physicalId
+      return findMainBackFallback(cameraManager, available)
+    }
+
     if (mode == CameraMode.PRO || !useLogicalSat) {
       // GCam-style deterministic direct physical lens routing
       if (lens.physicalId in available) return lens.physicalId
@@ -86,10 +96,40 @@ object CameraCharacteristicsHelper {
       return findMainBackFallback(cameraManager, available)
     }
 
-    // MIUI SAT logical camera (ID 10) for smooth zoom across 1x/2x/5x
+    // MIUI SAT logical camera (ID 10) for smooth 1x -> 2x -> 5x -> 50x zoom
     if ("10" in available) return "10"
     if (lens.physicalId in available) return lens.physicalId
     return findMainBackFallback(cameraManager, available)
+  }
+
+  fun computeUiZoomBounds(
+    activeCameraId: String,
+    capabilities: SensorCapabilities,
+  ): ClosedFloatingPointRange<Float> {
+    val hasUltraWide = "3" in capabilities.availableIds
+    return when (activeCameraId) {
+      "10", "6" -> {
+        val minZ = if (hasUltraWide) 0.6f else capabilities.zoomRange.start.coerceAtLeast(1.0f)
+        val maxZ = capabilities.zoomRange.endInclusive.coerceAtLeast(50f)
+        minZ..maxZ
+      }
+      "5" -> {
+        val maxZ = (capabilities.zoomRange.endInclusive * 5.0f).coerceAtLeast(50f)
+        5.0f..maxZ
+      }
+      "2" -> {
+        val maxZ = (capabilities.zoomRange.endInclusive * 2.0f).coerceAtLeast(20f)
+        2.0f..maxZ
+      }
+      "3" -> {
+        val maxZ = (capabilities.zoomRange.endInclusive * 0.6f).coerceAtLeast(6.0f)
+        0.6f..maxZ
+      }
+      else -> {
+        val maxZ = capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
+        1.0f..maxZ
+      }
+    }
   }
 
   private fun findMainBackFallback(cameraManager: CameraManager, available: List<String>): String {
@@ -156,11 +196,11 @@ object CameraCharacteristicsHelper {
     val rawCapable = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
       ?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
 
+    val maxDigital = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 10f
     val zoomRange = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       val r = characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-      if (r != null) r.lower..r.upper else 1f..10f
+      if (r != null) r.lower..maxOf(r.upper, maxDigital) else 1f..maxDigital.coerceAtLeast(1f)
     } else {
-      val maxDigital = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 10f
       1f..maxDigital.coerceAtLeast(1f)
     }
 
@@ -177,7 +217,7 @@ object CameraCharacteristicsHelper {
       allSizes.any { it.width >= 6000 && it.height >= 4500 } ||
       (activeCameraId == "0" || activeCameraId == "10")
     val previewSize = choosePreviewSize(characteristics, aspectRatio)
-    val auxVisible = availableIds.any { it in listOf("2", "3", "4", "5", "10") }
+    val auxVisible = availableIds.any { it in listOf("2", "3", "4", "5", "6", "10") }
     val isTucana = Build.DEVICE.equals("tucana", ignoreCase = true) || auxVisible
 
     return SensorCapabilities(
@@ -198,23 +238,25 @@ object CameraCharacteristicsHelper {
     )
   }
 
+  /**
+   * Always locks Camera2 preview stream to native 4:3 (e.g. 1440x1080) matching the sensor
+   * active array. Aspect ratio toggles (4:3, 16:9, Plein) perform GPU center-crop in Viewfinder
+   * and clean JPEG crop on capture—eliminating session rebuild freezes, Error 4, and stretch.
+   */
   fun choosePreviewSize(
     characteristics: CameraCharacteristics,
-    aspectRatio: AspectRatioOption,
+    @Suppress("UNUSED_PARAMETER") aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
   ): Size {
     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
     val sizes = map?.getOutputSizes(SurfaceTexture::class.java)?.toList()
       ?: return Size(1440, 1080)
-    val targetRatio = when (aspectRatio) {
-      AspectRatioOption.RATIO_4_3 -> 4f / 3f
-      AspectRatioOption.RATIO_16_9 -> 16f / 9f
-      AspectRatioOption.FULL_SCREEN -> 19.5f / 9f
-    }
+    val targetRatio = 4f / 3f
     return sizes
-      .filter { it.width in 640..2400 && it.height in 480..1440 }
+      .filter { it.width in 640..1920 && it.height in 480..1440 }
       .minByOrNull { size ->
         val r = size.width.toFloat() / size.height.toFloat()
-        abs(r - targetRatio) * 12f - (size.width / 4000f)
+        val resPenalty = abs(size.width - 1440) / 4000f
+        abs(r - targetRatio) * 15f + resPenalty
       }
       ?: sizes.firstOrNull { it.width <= 1920 }
       ?: Size(1440, 1080)

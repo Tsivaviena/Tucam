@@ -36,7 +36,7 @@ class SettingsRepository(private val context: Context) {
       videoQuality = video,
       showGrid = prefs[Keys.SHOW_GRID] ?: true,
       turboEnabled = prefs[Keys.TURBO_ENABLED] ?: true,
-      useLogicalSat = prefs[Keys.USE_LOGICAL_SAT] ?: false,
+      useLogicalSat = prefs[Keys.USE_LOGICAL_SAT] ?: true,
     )
   }
 

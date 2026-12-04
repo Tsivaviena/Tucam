@@ -86,6 +86,14 @@ data class ProParameters(
     get() = iso != null || shutterSpeedNs != null || focusDistance != null || wbKelvin != null
 }
 
+data class PortraitBokehConfig(
+  val fNumber: Float = 2.0f,
+  val subjectCenterX: Float = 0.5f,
+  val subjectCenterY: Float = 0.42f,
+  val subjectRadiusX: Float = 0.24f,
+  val subjectRadiusY: Float = 0.30f,
+)
+
 data class SensorCapabilities(
   val activeCameraId: String = "10",
   val isoRange: Range<Int> = Range(100, 3200),
@@ -115,7 +123,7 @@ data class AppSettings(
   val videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_60,
   val showGrid: Boolean = true,
   val turboEnabled: Boolean = true,
-  val useLogicalSat: Boolean = false,
+  val useLogicalSat: Boolean = true,
 )
 
 data class CameraUiState(
@@ -128,6 +136,9 @@ data class CameraUiState(
   val timerOption: TimerOption = TimerOption.OFF,
   val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
   val is108MpEnabled: Boolean = false,
+  val portraitFNumber: Float = 2.0f,
+  val detectedFaceCenter: Pair<Float, Float>? = null,
+  val detectedFaceRadius: Pair<Float, Float>? = null,
   val exposureCompensationSteps: Int = 0,
   val proParams: ProParameters = ProParameters(),
   val activeProParam: ProParamType? = null,
