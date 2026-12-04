@@ -23,10 +23,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.util.Range
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -40,13 +46,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
 import com.example.camera.model.AspectRatioOption
 import com.example.camera.model.CameraMode
 import com.example.camera.model.TurboFrameMetrics
@@ -65,11 +74,15 @@ fun CameraViewfinder(
   turboEnabled: Boolean,
   turboMetrics: TurboFrameMetrics,
   focusPointNormalized: Pair<Float, Float>?,
+  exposureSteps: Int,
+  aeCompRange: Range<Int>,
+  aeCompStep: Float,
   previewSize: android.util.Size,
   isFrontCamera: Boolean,
   onSurfaceAvailable: (SurfaceTexture) -> Unit,
   onSurfaceDestroyed: () -> Unit,
   onTapToFocus: (Float, Float) -> Unit,
+  onExposureChange: (Int, Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
@@ -185,7 +198,7 @@ fun CameraViewfinder(
         }
       }
 
-      // Tap-to-focus reticle
+      // Tap-to-focus reticle + GCam vertical EV brightness slider
       AnimatedVisibility(
         visible = focusPointNormalized != null,
         enter = fadeIn(),
@@ -203,8 +216,8 @@ fun CameraViewfinder(
           BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wPx = with(LocalDensity.current) { maxWidth.toPx() }
             val hPx = with(LocalDensity.current) { maxHeight.toPx() }
-            val xOff = (nx * wPx - reticlePx / 2f).roundToInt()
-            val yOff = (ny * hPx - reticlePx / 2f).roundToInt()
+            val xOff = (nx * wPx - reticlePx / 2f).roundToInt().coerceIn(8, (wPx - reticlePx - 8).toInt().coerceAtLeast(8))
+            val yOff = (ny * hPx - reticlePx / 2f).roundToInt().coerceIn(8, (hPx - reticlePx - 8).toInt().coerceAtLeast(8))
             Canvas(
               modifier = Modifier
                 .offset { IntOffset(xOff, yOff) }
@@ -224,6 +237,85 @@ fun CameraViewfinder(
               drawLine(LeicaAmber, Offset(cx, size.height - tick), Offset(cx, size.height), stroke)
               drawLine(LeicaAmber, Offset(0f, cy), Offset(tick, cy), stroke)
               drawLine(LeicaAmber, Offset(size.width - tick, cy), Offset(size.width, cy), stroke)
+            }
+
+            if (mode != CameraMode.PRO) {
+              val sliderWidthPx = with(LocalDensity.current) { 34.dp.toPx() }
+              val sliderHeightPx = with(LocalDensity.current) { 128.dp.toPx() }
+              val placeOnLeft = xOff + reticlePx + sliderWidthPx + 24f > wPx
+              val evX = if (placeOnLeft) {
+                (xOff - sliderWidthPx - 14f).roundToInt().coerceAtLeast(8)
+              } else {
+                (xOff + reticlePx + 14f).roundToInt()
+              }
+              val evY = (yOff + reticlePx / 2f - sliderHeightPx / 2f)
+                .roundToInt()
+                .coerceIn(16, (hPx - sliderHeightPx - 16).toInt().coerceAtLeast(16))
+              val minStep = aeCompRange.lower
+              val maxStep = aeCompRange.upper
+              val span = (maxStep - minStep).coerceAtLeast(1)
+              val normEv = ((exposureSteps - minStep).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+              var dragNorm by remember(exposureSteps) { mutableFloatStateOf(normEv) }
+
+              Box(
+                modifier = Modifier
+                  .offset { IntOffset(evX, evY) }
+                  .width(34.dp)
+                  .height(128.dp)
+                  .clip(RoundedCornerShape(17.dp))
+                  .background(Color(0x88101218))
+                  .pointerInput(minStep, maxStep) {
+                    detectVerticalDragGestures(
+                      onDragStart = { dragNorm = normEv },
+                      onVerticalDrag = { _, dragAmount ->
+                        dragNorm = (dragNorm - dragAmount / sliderHeightPx).coerceIn(0f, 1f)
+                        val targetStep = (minStep + dragNorm * span).roundToInt().coerceIn(minStep, maxStep)
+                        onExposureChange(targetStep, true)
+                      },
+                      onDragEnd = {
+                        val targetStep = (minStep + dragNorm * span).roundToInt().coerceIn(minStep, maxStep)
+                        onExposureChange(targetStep, false)
+                      },
+                    )
+                  }
+                  .testTag("gcam_ev_slider"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                  val trackX = size.width / 2f
+                  val topY = 16.dp.toPx()
+                  val bottomY = size.height - 16.dp.toPx()
+                  drawLine(
+                    color = PureWhite.copy(alpha = 0.28f),
+                    start = Offset(trackX, topY),
+                    end = Offset(trackX, bottomY),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                  )
+                  val thumbY = bottomY - normEv * (bottomY - topY)
+                  drawLine(
+                    color = LeicaAmber,
+                    start = Offset(trackX, (topY + bottomY) / 2f),
+                    end = Offset(trackX, thumbY),
+                    strokeWidth = 2.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                  )
+                  drawCircle(
+                    color = LeicaAmber,
+                    radius = 5.dp.toPx(),
+                    center = Offset(trackX, thumbY),
+                  )
+                }
+                Icon(
+                  imageVector = Icons.Outlined.WbSunny,
+                  contentDescription = stringResource(R.string.cd_ev_slider),
+                  tint = LeicaAmber,
+                  modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 4.dp)
+                    .size(12.dp),
+                )
+              }
             }
           }
         }

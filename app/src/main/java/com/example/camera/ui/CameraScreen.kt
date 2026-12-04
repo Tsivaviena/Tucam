@@ -143,11 +143,15 @@ fun CameraScreen(
           turboEnabled = uiState.settings.turboEnabled,
           turboMetrics = uiState.turboMetrics,
           focusPointNormalized = uiState.focusPointNormalized,
+          exposureSteps = uiState.exposureCompensationSteps,
+          aeCompRange = uiState.capabilities.aeCompRange,
+          aeCompStep = uiState.capabilities.aeCompStep,
           previewSize = uiState.capabilities.previewSize,
           isFrontCamera = uiState.selectedLens == TucanaLens.SELFIE,
           onSurfaceAvailable = { st -> viewModel.attachSurface(st) },
           onSurfaceDestroyed = { viewModel.detachSurface() },
           onTapToFocus = { nx, ny -> viewModel.tapToFocus(nx, ny) },
+          onExposureChange = { steps, dragging -> viewModel.updateExposureCompensation(steps, dragging) },
         )
 
         // 2. Subtle Shutter Capture Flash Feedback
@@ -252,6 +256,7 @@ fun CameraScreen(
             onSelectProFormat = viewModel::setProOutputFormat,
             onSelectVideoQuality = viewModel::setVideoQuality,
             onToggleGrid = viewModel::setShowGrid,
+            onToggleLogicalSat = viewModel::setUseLogicalSat,
             onToggleTurbo = viewModel::setTurboEnabled,
             onDismiss = { viewModel.setSettingsOpen(false) },
           )

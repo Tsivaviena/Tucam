@@ -43,6 +43,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
   private var timerJob: Job? = null
   private var recordingTimerJob: Job? = null
+  private var focusDismissJob: Job? = null
   private var lastRearLens: TucanaLens = TucanaLens.MAIN
 
   private val engine = TucanaCameraEngine(
@@ -143,8 +144,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         selectedLens = lens,
         zoomRatio = if (auxBlocked) 1.0f else targetZoom,
         is108MpEnabled = next108,
+        exposureCompensationSteps = 0,
         statusBanner = if (auxBlocked) {
-          "Capteur ${lens.shortLabel} masqué sur pkg test (utilisez l'APK Aperture)"
+          "Capteur ${lens.shortLabel} masqué sur pkg test (utilisez l'APK Snapcam ou Aperture)"
         } else {
           state.statusBanner
         },
@@ -152,7 +154,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
     if (auxBlocked) {
       viewModelScope.launch {
-        delay(2400L)
+        delay(2800L)
         _uiState.update { s ->
           if (s.statusBanner?.contains("masqué sur pkg test") == true) s.copy(statusBanner = null) else s
         }
@@ -296,9 +298,33 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   fun tapToFocus(normX: Float, normY: Float) {
     _uiState.update { it.copy(focusPointNormalized = normX to normY) }
     engine.triggerTapToFocus(normX, normY)
-    viewModelScope.launch {
-      delay(1500L)
-      _uiState.update { it.copy(focusPointNormalized = null) }
+    scheduleFocusDismiss()
+  }
+
+  fun updateExposureCompensation(steps: Int, isAdjusting: Boolean) {
+    val range = _uiState.value.capabilities.aeCompRange
+    val clamped = steps.coerceIn(range.lower, range.upper)
+    _uiState.update {
+      it.copy(
+        exposureCompensationSteps = clamped,
+        isEvAdjusting = isAdjusting,
+      )
+    }
+    syncEngineConfig()
+    if (isAdjusting) {
+      focusDismissJob?.cancel()
+    } else {
+      scheduleFocusDismiss()
+    }
+  }
+
+  private fun scheduleFocusDismiss() {
+    focusDismissJob?.cancel()
+    focusDismissJob = viewModelScope.launch {
+      delay(2200L)
+      _uiState.update {
+        if (!it.isEvAdjusting) it.copy(focusPointNormalized = null) else it
+      }
     }
   }
 
@@ -381,6 +407,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch { settingsRepo.setTurboEnabled(enabled) }
   }
 
+  fun setUseLogicalSat(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setUseLogicalSat(enabled) }
+  }
+
   fun updateDeviceOrientation(deg: Int) {
     engine.updateOrientation(deg)
   }
@@ -400,10 +430,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       hdrMode = s.hdrMode,
       aspectRatio = s.aspectRatio,
       enable108Mp = s.is108MpEnabled,
+      exposureSteps = s.exposureCompensationSteps,
       proParams = s.proParams,
       proFormat = s.settings.proOutputFormat,
       videoOption = s.settings.videoQuality,
       enableTurbo = s.settings.turboEnabled,
+      logicalSat = s.settings.useLogicalSat,
     )
   }
 
@@ -419,6 +451,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     super.onCleared()
     timerJob?.cancel()
     recordingTimerJob?.cancel()
+    focusDismissJob?.cancel()
     engine.release()
   }
 }

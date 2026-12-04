@@ -98,6 +98,8 @@ data class SensorCapabilities(
   val availableIds: List<String> = emptyList(),
   val auxCamerasVisible: Boolean = false,
   val isTucanaHardware: Boolean = false,
+  val aeCompRange: Range<Int> = Range(-12, 12),
+  val aeCompStep: Float = 1f / 6f,
 )
 
 data class TurboFrameMetrics(
@@ -112,6 +114,7 @@ data class AppSettings(
   val videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_60,
   val showGrid: Boolean = true,
   val turboEnabled: Boolean = true,
+  val useLogicalSat: Boolean = false,
 )
 
 data class CameraUiState(
@@ -124,6 +127,7 @@ data class CameraUiState(
   val timerOption: TimerOption = TimerOption.OFF,
   val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
   val is108MpEnabled: Boolean = false,
+  val exposureCompensationSteps: Int = 0,
   val proParams: ProParameters = ProParameters(),
   val activeProParam: ProParamType? = null,
   val settings: AppSettings = AppSettings(),
@@ -137,6 +141,7 @@ data class CameraUiState(
   val lastMediaUri: Uri? = null,
   val lastMediaIsVideo: Boolean = false,
   val focusPointNormalized: Pair<Float, Float>? = null,
+  val isEvAdjusting: Boolean = false,
   val isPrivApp: Boolean = false,
   val isSettingsOpen: Boolean = false,
   val cameraError: String? = null,

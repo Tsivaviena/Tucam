@@ -21,12 +21,25 @@ import kotlin.math.pow
 
 object CameraCharacteristicsHelper {
 
+  private val probedIdsCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+  fun discoverReachableIds(cameraManager: CameraManager): List<String> {
+    val listed = runCatching { cameraManager.cameraIdList.toList() }.getOrElse { emptyList() }
+    val extras = listOf("2", "3", "4", "5", "10").filter { id ->
+      id !in listed && probedIdsCache.getOrPut(id) {
+        runCatching { cameraManager.getCameraCharacteristics(id) }.isSuccess
+      }
+    }
+    return (listed + extras).distinct()
+  }
+
   fun resolveTargetCameraId(
     cameraManager: CameraManager,
     mode: CameraMode,
     lens: TucanaLens,
+    useLogicalSat: Boolean = false,
   ): String? {
-    val available = runCatching { cameraManager.cameraIdList.toList() }.getOrElse { emptyList() }
+    val available = discoverReachableIds(cameraManager)
     if (available.isEmpty()) return null
 
     if (lens == TucanaLens.SELFIE) {
@@ -40,22 +53,26 @@ object CameraCharacteristicsHelper {
       return findMainBackFallback(cameraManager, available)
     }
 
-    if (mode == CameraMode.PRO) {
-      if (lens.physicalId in available) return lens.physicalId
+    if (lens == TucanaLens.ULTRA_WIDE) {
+      if ("3" in available) return "3"
+      if (useLogicalSat && "10" in available && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val zoomRange = runCatching {
+          cameraManager.getCameraCharacteristics("10").get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+        }.getOrNull()
+        if (zoomRange != null && zoomRange.lower <= 0.7f) return "10"
+      }
       return findMainBackFallback(cameraManager, available)
     }
 
-    if ("10" in available) {
-      if (lens == TucanaLens.ULTRA_WIDE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val logicalChars = runCatching { cameraManager.getCameraCharacteristics("10") }.getOrNull()
-        val zoomRange = logicalChars?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-        if (zoomRange != null && zoomRange.lower > 0.75f && "3" in available) {
-          return "3"
-        }
-      }
-      return "10"
+    if (mode == CameraMode.PRO || !useLogicalSat) {
+      // GCam-style deterministic direct physical lens routing
+      if (lens.physicalId in available) return lens.physicalId
+      if (useLogicalSat && "10" in available) return "10"
+      return findMainBackFallback(cameraManager, available)
     }
 
+    // MIUI SAT logical camera (ID 10) for smooth zoom across 1x/2x/5x
+    if ("10" in available) return "10"
     if (lens.physicalId in available) return lens.physicalId
     return findMainBackFallback(cameraManager, available)
   }
@@ -86,7 +103,7 @@ object CameraCharacteristicsHelper {
     lens: TucanaLens,
     aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
   ): SensorCapabilities {
-    val availableIds = runCatching { cameraManager.cameraIdList.toList() }.getOrElse { emptyList() }
+    val availableIds = discoverReachableIds(cameraManager)
     val isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
       ?: Range(100, 3200)
     val expRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
@@ -103,6 +120,11 @@ object CameraCharacteristicsHelper {
       val maxDigital = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 10f
       1f..maxDigital.coerceAtLeast(1f)
     }
+
+    val aeRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+      ?: Range(-12, 12)
+    val aeStep = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+      ?.toFloat() ?: (1f / 6f)
 
     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
     val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
@@ -124,6 +146,8 @@ object CameraCharacteristicsHelper {
       availableIds = availableIds,
       auxCamerasVisible = auxVisible,
       isTucanaHardware = isTucana,
+      aeCompRange = aeRange,
+      aeCompStep = aeStep,
     )
   }
 

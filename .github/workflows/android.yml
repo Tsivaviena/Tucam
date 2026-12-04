@@ -69,6 +69,16 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk dist/Tucam/Tucam.apk
           cp -r system-privapp/* dist/
 
+      - name: Build Snapcam Aux-Whitelisted User APK (org.codeaurora.snapcam)
+        run: |
+          mkdir -p dist/snapcam
+          if [ -f ./gradlew ]; then
+            ./gradlew assembleDebug -PtucamAppId=org.codeaurora.snapcam --no-daemon
+          else
+            gradle assembleDebug -PtucamAppId=org.codeaurora.snapcam --no-daemon
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk dist/snapcam/Tucam-snapcam.apk
+
       - name: Upload Tucam APKs & priv-app bundle
         uses: actions/upload-artifact@v4
         with:

@@ -21,6 +21,7 @@ class SettingsRepository(private val context: Context) {
     val VIDEO_QUALITY = stringPreferencesKey("video_quality")
     val SHOW_GRID = booleanPreferencesKey("show_grid")
     val TURBO_ENABLED = booleanPreferencesKey("turbo_enabled")
+    val USE_LOGICAL_SAT = booleanPreferencesKey("use_logical_sat")
   }
 
   val settingsFlow: Flow<AppSettings> = context.tucamDataStore.data.map { prefs ->
@@ -35,6 +36,7 @@ class SettingsRepository(private val context: Context) {
       videoQuality = video,
       showGrid = prefs[Keys.SHOW_GRID] ?: true,
       turboEnabled = prefs[Keys.TURBO_ENABLED] ?: true,
+      useLogicalSat = prefs[Keys.USE_LOGICAL_SAT] ?: false,
     )
   }
 
@@ -52,5 +54,9 @@ class SettingsRepository(private val context: Context) {
 
   suspend fun setTurboEnabled(enabled: Boolean) {
     context.tucamDataStore.edit { it[Keys.TURBO_ENABLED] = enabled }
+  }
+
+  suspend fun setUseLogicalSat(enabled: Boolean) {
+    context.tucamDataStore.edit { it[Keys.USE_LOGICAL_SAT] = enabled }
   }
 }

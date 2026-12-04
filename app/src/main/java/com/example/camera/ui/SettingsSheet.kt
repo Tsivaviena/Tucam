@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -59,6 +60,7 @@ fun SettingsSheet(
   onSelectProFormat: (ProOutputFormat) -> Unit,
   onSelectVideoQuality: (VideoQualityOption) -> Unit,
   onToggleGrid: (Boolean) -> Unit,
+  onToggleLogicalSat: (Boolean) -> Unit,
   onToggleTurbo: (Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -222,6 +224,37 @@ fun SettingsSheet(
 
       Spacer(modifier = Modifier.height(12.dp))
 
+      // GCam Direct Sensor vs MIUI SAT Toggle
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+          Text(
+            text = stringResource(R.string.settings_sat_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = PureWhite,
+          )
+          Text(
+            text = stringResource(R.string.settings_sat_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = OpticalGray,
+          )
+        }
+        Switch(
+          checked = state.settings.useLogicalSat,
+          onCheckedChange = onToggleLogicalSat,
+          modifier = Modifier.testTag("settings_sat_switch"),
+          colors = SwitchDefaults.colors(
+            checkedThumbColor = DeepSlateSurface,
+            checkedTrackColor = LeicaAmber,
+          ),
+        )
+      }
+
+      Spacer(modifier = Modifier.height(12.dp))
+
       // Turbo Mode C++ JNI Toggle & Diagnostics
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -307,6 +340,12 @@ fun SettingsSheet(
           },
           style = MaterialTheme.typography.labelMedium,
           color = if (state.isPrivApp) TurboEmerald else LeicaAmber,
+        )
+        val pkgName = LocalContext.current.packageName
+        Text(
+          text = "Paquet : $pkgName",
+          style = MaterialTheme.typography.labelSmall,
+          color = OpticalGray,
         )
         Text(
           text = "Caméra active : ID ${state.capabilities.activeCameraId} (${state.selectedLens.shortLabel})",
