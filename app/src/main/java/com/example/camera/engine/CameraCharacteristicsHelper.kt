@@ -22,15 +22,30 @@ import kotlin.math.pow
 object CameraCharacteristicsHelper {
 
   private val probedIdsCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+  private val blockedIdsCache = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+  fun markCameraBlocked(id: String) {
+    if (id != "0" && id != "1") {
+      blockedIdsCache.add(id)
+    }
+  }
+
+  fun isCameraBlocked(id: String): Boolean = blockedIdsCache.contains(id)
+
+  fun clearBlockedCache() {
+    blockedIdsCache.clear()
+  }
 
   fun discoverReachableIds(cameraManager: CameraManager): List<String> {
     val listed = runCatching { cameraManager.cameraIdList.toList() }.getOrElse { emptyList() }
     val extras = listOf("2", "3", "4", "5", "10").filter { id ->
-      id !in listed && probedIdsCache.getOrPut(id) {
+      id !in listed && !isCameraBlocked(id) && probedIdsCache.getOrPut(id) {
         runCatching { cameraManager.getCameraCharacteristics(id) }.isSuccess
       }
     }
-    return (listed + extras).distinct()
+    return (listed + extras)
+      .filterNot { isCameraBlocked(it) }
+      .distinct()
   }
 
   fun resolveTargetCameraId(
@@ -96,12 +111,40 @@ object CameraCharacteristicsHelper {
     }
   }
 
+  @Suppress("UNCHECKED_CAST")
+  fun hasQcfa108Mp(characteristics: CameraCharacteristics): Boolean {
+    return runCatching {
+      val keys = characteristics.keys
+      val qcfaDimKey = keys.firstOrNull { it.name == "org.codeaurora.qcamera3.quadra_cfa.qcfa_dimension" }
+        as? CameraCharacteristics.Key<IntArray>
+      val dims = qcfaDimKey?.let { characteristics.get(it) }
+      if (dims != null && dims.size >= 2 && dims[0] >= 12000 && dims[1] >= 9000) {
+        return@runCatching true
+      }
+      val xiaomiConfigsKey = keys.firstOrNull { it.name == "xiaomi.scaler.availableStreamConfigurations" }
+        as? CameraCharacteristics.Key<IntArray>
+      val configs = xiaomiConfigsKey?.let { characteristics.get(it) }
+      if (configs != null && configs.size >= 4) {
+        var i = 0
+        while (i + 3 < configs.size) {
+          val w = configs[i + 1]
+          val h = configs[i + 2]
+          val dir = configs[i + 3]
+          if (dir == 0 && w >= 12000 && h >= 9000) return@runCatching true
+          i += 4
+        }
+      }
+      false
+    }.getOrDefault(false)
+  }
+
   fun readCapabilities(
     cameraManager: CameraManager,
     activeCameraId: String,
     characteristics: CameraCharacteristics,
     lens: TucanaLens,
     aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
+    activeHighResLabel: String? = null,
   ): SensorCapabilities {
     val availableIds = discoverReachableIds(cameraManager)
     val isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
@@ -127,8 +170,11 @@ object CameraCharacteristicsHelper {
       ?.toFloat() ?: (1f / 6f)
 
     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-    val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
-    val supports108Mp = jpegSizes.any { it.width >= 12000 && it.height >= 9000 } ||
+    val stdSizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+    val hiSizes = map?.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+    val allSizes = (hiSizes + stdSizes)
+    val supports108Mp = hasQcfa108Mp(characteristics) ||
+      allSizes.any { it.width >= 6000 && it.height >= 4500 } ||
       (activeCameraId == "0" || activeCameraId == "10")
     val previewSize = choosePreviewSize(characteristics, aspectRatio)
     val auxVisible = availableIds.any { it in listOf("2", "3", "4", "5", "10") }
@@ -148,6 +194,7 @@ object CameraCharacteristicsHelper {
       isTucanaHardware = isTucana,
       aeCompRange = aeRange,
       aeCompStep = aeStep,
+      activeHighResLabel = activeHighResLabel,
     )
   }
 
@@ -177,30 +224,73 @@ object CameraCharacteristicsHelper {
     characteristics: CameraCharacteristics,
     aspectRatio: AspectRatioOption,
     is108Mp: Boolean,
-    allow108MpStream: Boolean = true,
+    highResTier: Int = 0,
   ): Size {
     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-    val sizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
-    if (sizes.isEmpty()) return Size(4000, 3000)
+    val standardSizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+    val highResSizes = map?.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+    val qcfaAvailable = hasQcfa108Mp(characteristics)
+    return selectJpegSizeFromPools(
+      standardSizes = standardSizes,
+      highResSizes = highResSizes,
+      hasQcfa108 = qcfaAvailable,
+      aspectRatio = aspectRatio,
+      is108Mp = is108Mp,
+      highResTier = highResTier,
+    )
+  }
 
-    if (is108Mp && allow108MpStream) {
-      sizes.firstOrNull { it.width == 12032 && it.height == 9024 }?.let { return it }
-      // Fall back to highest standard resolution in StreamConfigurationMap if 12032x9024 isn't exposed
-      return sizes.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes.first()
+  fun selectJpegSizeFromPools(
+    standardSizes: List<Size>,
+    highResSizes: List<Size>,
+    hasQcfa108: Boolean,
+    aspectRatio: AspectRatioOption,
+    is108Mp: Boolean,
+    highResTier: Int,
+  ): Size {
+    val combined = (highResSizes + standardSizes).distinctBy { it.width to it.height }
+    if (is108Mp) {
+      if (highResTier <= 0) {
+        combined.firstOrNull { it.width >= 12000 && it.height >= 9000 }?.let { return it }
+        if (hasQcfa108) return Size(12032, 9024)
+      }
+      if (highResTier <= 1) {
+        // Tier 1: High-resolution Tetracell array from getHighResolutionOutputSizes (e.g. 6016x4512 = 27.1 MP)
+        val nonQcfaPool = combined.filterNot { it.width >= 12000 }
+        val fourThreeHi = nonQcfaPool.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
+        (fourThreeHi.maxByOrNull { it.width.toLong() * it.height.toLong() }
+          ?: nonQcfaPool.maxByOrNull { it.width.toLong() * it.height.toLong() })?.let { return it }
+      }
+      // Tier 2+: Standard largest JPEG output (e.g. 4032x3024)
+      val stdFourThree = standardSizes.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
+      return stdFourThree.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        ?: standardSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        ?: Size(4032, 3024)
     }
 
+    if (standardSizes.isEmpty() && combined.isEmpty()) return Size(4000, 3000)
+    val basePool = standardSizes.ifEmpty { combined }
     val targetRatio = when (aspectRatio) {
       AspectRatioOption.RATIO_4_3 -> 4f / 3f
       AspectRatioOption.RATIO_16_9 -> 16f / 9f
       AspectRatioOption.FULL_SCREEN -> 19.5f / 9f
     }
-    val nonQcfa = sizes.filterNot { it.width >= 12000 }
-    val pool = nonQcfa.ifEmpty { sizes }
+    val nonQcfa = basePool.filterNot { it.width >= 12000 }
+    val pool = nonQcfa.ifEmpty { basePool }
     return pool
       .filter { abs(it.width.toFloat() / it.height.toFloat() - targetRatio) < 0.25f }
       .maxByOrNull { it.width.toLong() * it.height.toLong() }
       ?: pool.maxByOrNull { it.width.toLong() * it.height.toLong() }
       ?: Size(4000, 3000)
+  }
+
+  fun formatResolutionLabel(size: Size): String {
+    val mp = (size.width.toLong() * size.height.toLong()) / 1_000_000.0
+    return when {
+      size.width >= 12000 -> "108 MP (${size.width}×${size.height})"
+      size.width >= 6000 -> "27 MP HD (${size.width}×${size.height})"
+      else -> String.format("%.1f MP (%d×%d)", mp, size.width, size.height)
+    }
   }
 
   fun chooseRawSize(characteristics: CameraCharacteristics): Size? {

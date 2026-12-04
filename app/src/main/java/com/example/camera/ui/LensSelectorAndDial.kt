@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,17 +72,20 @@ fun LensSelectorAndDial(
   mode: CameraMode,
   selectedLens: TucanaLens,
   zoomRatio: Float,
+  minZoom: Float,
   maxZoom: Float,
-  auxCamerasVisible: Boolean,
   isZoomWheelOpen: Boolean,
   onSelectLens: (TucanaLens) -> Unit,
-  onZoomChange: (Float, Boolean) -> Unit,
+  onToggleZoomWheel: () -> Unit,
+  onZoomChange: (Float, Boolean, Boolean) -> Unit,
   onCloseWheel: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val haptic = LocalHapticFeedback.current
   val canUseZoomWheel = mode != CameraMode.PRO && selectedLens != TucanaLens.SELFIE && selectedLens != TucanaLens.MACRO
-  val minZoom = if (auxCamerasVisible) 0.6f else 1.0f
+  val safeMin = minZoom.coerceAtLeast(0.5f)
+  val safeMax = maxZoom.coerceAtLeast(safeMin + 1f)
+  val latestZoom by rememberUpdatedState(zoomRatio)
 
   Column(
     modifier = modifier.fillMaxWidth(),
@@ -94,8 +98,8 @@ fun LensSelectorAndDial(
     ) {
       SemiCircularZoomDial(
         zoomRatio = zoomRatio,
-        minZoom = minZoom,
-        maxZoom = maxZoom.coerceAtLeast(10f),
+        minZoom = safeMin,
+        maxZoom = safeMax,
         onZoomChange = onZoomChange,
         onClose = onCloseWheel,
       )
@@ -109,31 +113,34 @@ fun LensSelectorAndDial(
       TucanaLens.MACRO,
     )
 
-    var dragZoomAccum by remember(zoomRatio) { mutableFloatStateOf(zoomRatio) }
+    var dragZoomAccum by remember { mutableFloatStateOf(zoomRatio) }
 
     // Sleek iOS/HyperOS single frosted capsule without double borders
     Row(
       modifier = Modifier
         .clip(RoundedCornerShape(24.dp))
-        .background(Color(0x7A101218))
-        .pointerInput(canUseZoomWheel, minZoom, maxZoom) {
+        .background(Color(0x88101218))
+        .pointerInput(canUseZoomWheel, safeMin, safeMax) {
           if (!canUseZoomWheel) return@pointerInput
           detectHorizontalDragGestures(
             onDragStart = {
-              dragZoomAccum = zoomRatio.coerceIn(minZoom, maxZoom.coerceAtLeast(10f))
-              onZoomChange(dragZoomAccum, true)
+              dragZoomAccum = latestZoom.coerceIn(safeMin, safeMax)
+              onZoomChange(dragZoomAccum, true, true)
             },
             onHorizontalDrag = { _, dragAmount ->
-              val factor = exp(-dragAmount / 260f)
-              dragZoomAccum = (dragZoomAccum * factor).coerceIn(minZoom, maxZoom.coerceAtLeast(10f))
-              onZoomChange(dragZoomAccum, true)
+              val factor = exp(-dragAmount / 240f)
+              dragZoomAccum = (dragZoomAccum * factor).coerceIn(safeMin, safeMax)
+              onZoomChange(dragZoomAccum, true, true)
             },
             onDragEnd = {
-              onZoomChange(dragZoomAccum, true)
+              onZoomChange(dragZoomAccum, false, true)
+            },
+            onDragCancel = {
+              onZoomChange(dragZoomAccum, false, true)
             },
           )
         }
-        .padding(horizontal = 5.dp, vertical = 4.dp)
+        .padding(horizontal = 6.dp, vertical = 4.dp)
         .testTag("lens_selector_row"),
       horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -141,8 +148,8 @@ fun LensSelectorAndDial(
       lenses.forEach { lens ->
         val isSelected = selectedLens == lens
         val scale by animateFloatAsState(
-          targetValue = if (isSelected) 1.06f else 0.94f,
-          animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+          targetValue = if (isSelected) 1.08f else 0.94f,
+          animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
           label = "lens_pill_scale",
         )
         val labelText = when {
@@ -155,15 +162,19 @@ fun LensSelectorAndDial(
 
         Box(
           modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .scale(scale)
             .clip(CircleShape)
             .background(
-              if (isSelected) Color.White.copy(alpha = 0.20f) else Color.Transparent
+              if (isSelected) Color.White.copy(alpha = 0.22f) else Color.Transparent
             )
             .clickable {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectLens(lens)
+              if (isSelected && canUseZoomWheel) {
+                onToggleZoomWheel()
+              } else {
+                onSelectLens(lens)
+              }
             }
             .testTag("lens_${lens.physicalId}"),
           contentAlignment = Alignment.Center,
@@ -193,20 +204,26 @@ private fun SemiCircularZoomDial(
   zoomRatio: Float,
   minZoom: Float,
   maxZoom: Float,
-  onZoomChange: (Float, Boolean) -> Unit,
+  onZoomChange: (Float, Boolean, Boolean) -> Unit,
   onClose: () -> Unit,
 ) {
   val haptic = LocalHapticFeedback.current
-  val logMin = ln(minZoom)
-  val logMax = ln(maxZoom)
+  val logMin = ln(minZoom.coerceAtLeast(0.5f))
+  val logMax = ln(maxZoom.coerceAtLeast(minZoom + 0.5f))
+  val logSpan = (logMax - logMin).coerceAtLeast(0.01f)
+  val latestZoom by rememberUpdatedState(zoomRatio)
+  var dragZoom by remember { mutableFloatStateOf(zoomRatio) }
+  var isDragging by remember { mutableFloatStateOf(0f) }
   var lastStopIndex by remember { mutableFloatStateOf(-1f) }
+
+  val effectiveDisplayZoom = if (isDragging > 0.5f) dragZoom else zoomRatio
 
   Column(
     modifier = Modifier
       .padding(bottom = 8.dp)
-      .width(296.dp)
+      .width(304.dp)
       .clip(RoundedCornerShape(24.dp))
-      .background(Color(0x99101218))
+      .background(Color(0xA6101218))
       .padding(top = 8.dp, bottom = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
@@ -219,7 +236,7 @@ private fun SemiCircularZoomDial(
     ) {
       Spacer(modifier = Modifier.size(32.dp))
       Text(
-        text = String.format("%.1fx", zoomRatio),
+        text = String.format("%.1fx", effectiveDisplayZoom),
         style = MaterialTheme.typography.titleMedium,
         color = LeicaAmber,
       )
@@ -245,17 +262,29 @@ private fun SemiCircularZoomDial(
         .height(86.dp)
         .pointerInput(minZoom, maxZoom) {
           detectHorizontalDragGestures(
+            onDragStart = {
+              dragZoom = latestZoom.coerceIn(minZoom, maxZoom)
+              isDragging = 1f
+            },
             onHorizontalDrag = { _, dragAmount ->
-              val currentNorm = ((ln(zoomRatio.coerceIn(minZoom, maxZoom)) - logMin) / (logMax - logMin))
+              val currentNorm = ((ln(dragZoom.coerceIn(minZoom, maxZoom)) - logMin) / logSpan)
                 .coerceIn(0f, 1f)
               val nextNorm = (currentNorm - dragAmount / 520f).coerceIn(0f, 1f)
-              val nextZoom = exp(logMin + nextNorm * (logMax - logMin))
+              dragZoom = exp(logMin + nextNorm * logSpan).coerceIn(minZoom, maxZoom)
               val tickIndex = (nextNorm * 24f).roundToInt().toFloat()
               if (tickIndex != lastStopIndex) {
                 lastStopIndex = tickIndex
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               }
-              onZoomChange(nextZoom, true)
+              onZoomChange(dragZoom, true, true)
+            },
+            onDragEnd = {
+              isDragging = 0f
+              onZoomChange(dragZoom, false, true)
+            },
+            onDragCancel = {
+              isDragging = 0f
+              onZoomChange(dragZoom, false, true)
             },
           )
         }
@@ -266,7 +295,7 @@ private fun SemiCircularZoomDial(
         val radius = size.width * 0.72f
         val arcCenterY = radius + 16.dp.toPx()
 
-        val norm = ((ln(zoomRatio.coerceIn(minZoom, maxZoom)) - logMin) / (logMax - logMin))
+        val norm = ((ln(effectiveDisplayZoom.coerceIn(minZoom, maxZoom)) - logMin) / logSpan)
           .coerceIn(0f, 1f)
 
         drawArc(

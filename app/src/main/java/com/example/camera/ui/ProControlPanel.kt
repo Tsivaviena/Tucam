@@ -25,6 +25,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -264,40 +269,54 @@ private fun ProRulerCard(
 
     Spacer(modifier = Modifier.height(6.dp))
 
+    val latestNorm by rememberUpdatedState(normalizedValue)
+    var dragNorm by remember(param) { mutableFloatStateOf(normalizedValue) }
+    var isSliderDragging by remember(param) { mutableFloatStateOf(0f) }
+    val displayNorm = if (isSliderDragging > 0.5f) dragNorm else normalizedValue
+
     Box(
       modifier = Modifier
         .fillMaxWidth()
         .height(36.dp)
         .pointerInput(param, capabilities) {
-          detectHorizontalDragGestures { _, dragAmount ->
-            val nextNorm = (normalizedValue - dragAmount / 500f).coerceIn(0f, 1f)
-            when (param) {
-              ProParamType.ISO -> {
-                val min = capabilities.isoRange.lower.toFloat().coerceAtLeast(50f)
-                val max = capabilities.isoRange.upper.toFloat().coerceAtLeast(min + 100f)
-                val isoVal = exp(ln(min) + nextNorm * (ln(max) - ln(min)))
-                val rounded = ((isoVal / 10f).roundToInt() * 10)
-                  .coerceIn(capabilities.isoRange.lower, capabilities.isoRange.upper)
-                onUpdateIso(rounded)
+          detectHorizontalDragGestures(
+            onDragStart = {
+              dragNorm = latestNorm
+              isSliderDragging = 1f
+            },
+            onHorizontalDrag = { _, dragAmount ->
+              dragNorm = (dragNorm - dragAmount / 500f).coerceIn(0f, 1f)
+              val nextNorm = dragNorm
+              when (param) {
+                ProParamType.ISO -> {
+                  val min = capabilities.isoRange.lower.toFloat().coerceAtLeast(50f)
+                  val max = capabilities.isoRange.upper.toFloat().coerceAtLeast(min + 100f)
+                  val isoVal = exp(ln(min) + nextNorm * (ln(max) - ln(min)))
+                  val rounded = ((isoVal / 10f).roundToInt() * 10)
+                    .coerceIn(capabilities.isoRange.lower, capabilities.isoRange.upper)
+                  onUpdateIso(rounded)
+                }
+                ProParamType.SHUTTER -> {
+                  val minNs = capabilities.exposureRangeNs.lower.toFloat().coerceAtLeast(100_000f)
+                  val maxNs = capabilities.exposureRangeNs.upper.toFloat().coerceAtLeast(minNs * 2f)
+                  val nsVal = exp(ln(minNs) + nextNorm * (ln(maxNs) - ln(minNs))).toLong()
+                    .coerceIn(capabilities.exposureRangeNs.lower, capabilities.exposureRangeNs.upper)
+                  onUpdateShutter(nsVal)
+                }
+                ProParamType.FOCUS -> {
+                  val maxD = capabilities.minFocusDistance.coerceAtLeast(1f)
+                  onUpdateFocus(nextNorm * maxD)
+                }
+                ProParamType.WB -> {
+                  val kelvin = (2200 + (nextNorm * 5600f).roundToInt() / 100 * 100)
+                    .coerceIn(2200, 7800)
+                  onUpdateWb(kelvin)
+                }
               }
-              ProParamType.SHUTTER -> {
-                val minNs = capabilities.exposureRangeNs.lower.toFloat().coerceAtLeast(100_000f)
-                val maxNs = capabilities.exposureRangeNs.upper.toFloat().coerceAtLeast(minNs * 2f)
-                val nsVal = exp(ln(minNs) + nextNorm * (ln(maxNs) - ln(minNs))).toLong()
-                  .coerceIn(capabilities.exposureRangeNs.lower, capabilities.exposureRangeNs.upper)
-                onUpdateShutter(nsVal)
-              }
-              ProParamType.FOCUS -> {
-                val maxD = capabilities.minFocusDistance.coerceAtLeast(1f)
-                onUpdateFocus(nextNorm * maxD)
-              }
-              ProParamType.WB -> {
-                val kelvin = (2200 + (nextNorm * 5600f).roundToInt() / 100 * 100)
-                  .coerceIn(2200, 7800)
-                onUpdateWb(kelvin)
-              }
-            }
-          }
+            },
+            onDragEnd = { isSliderDragging = 0f },
+            onDragCancel = { isSliderDragging = 0f },
+          )
         }
         .testTag("pro_ruler_slider"),
     ) {
@@ -305,7 +324,7 @@ private fun ProRulerCard(
         val centerX = size.width / 2f
         val spacing = 11.dp.toPx()
         val totalSpan = 36
-        val offsetPx = normalizedValue * totalSpan * spacing
+        val offsetPx = displayNorm * totalSpan * spacing
 
         for (i in -6..totalSpan + 6) {
           val x = centerX + i * spacing - offsetPx

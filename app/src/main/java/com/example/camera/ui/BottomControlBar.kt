@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,11 +56,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.camera.model.AspectRatioOption
@@ -104,12 +107,15 @@ fun BottomControlBar(
       .padding(top = 6.dp, bottom = 14.dp, start = 16.dp, end = 16.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    // Centered iOS / HyperOS horizontal mode wheel
-    var dragAccum by remember { mutableFloatStateOf(0f) }
+    // Centered iOS / HyperOS continuous finger-tracking horizontal mode wheel
     val itemWidth = 82.dp
+    val density = LocalDensity.current
+    val itemWidthPx = with(density) { itemWidth.toPx() }
+    var rawDragPx by remember { mutableFloatStateOf(0f) }
+    val latestActiveIndex by rememberUpdatedState(activeIndex)
     val animatedShift by animateDpAsState(
-      targetValue = itemWidth * (2 - activeIndex), // center item index 2 at 0 offset
-      animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+      targetValue = itemWidth * (2 - activeIndex) + with(density) { rawDragPx.toDp() },
+      animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
       label = "mode_carousel_shift",
     )
 
@@ -117,30 +123,27 @@ fun BottomControlBar(
       modifier = Modifier
         .widthIn(max = 460.dp)
         .fillMaxWidth()
-        .height(36.dp)
+        .height(42.dp)
         .clipToBounds()
-        .pointerInput(activeMode, isRecording) {
+        .pointerInput(isRecording) {
           if (isRecording) return@pointerInput
           detectHorizontalDragGestures(
-            onDragStart = { dragAccum = 0f },
+            onDragStart = { rawDragPx = 0f },
             onHorizontalDrag = { _, delta ->
-              dragAccum += delta
-              if (dragAccum > 58f) {
-                val idx = modes.indexOf(activeMode)
-                if (idx > 0) {
-                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                  onSelectMode(modes[idx - 1])
-                }
-                dragAccum = 0f
-              } else if (dragAccum < -58f) {
-                val idx = modes.indexOf(activeMode)
-                if (idx < modes.lastIndex) {
-                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                  onSelectMode(modes[idx + 1])
-                }
-                dragAccum = 0f
+              val maxLeft = -(modes.lastIndex - latestActiveIndex) * itemWidthPx
+              val maxRight = latestActiveIndex * itemWidthPx
+              rawDragPx = (rawDragPx + delta).coerceIn(maxLeft - itemWidthPx * 0.25f, maxRight + itemWidthPx * 0.25f)
+            },
+            onDragEnd = {
+              val stepDelta = (-rawDragPx / itemWidthPx).roundToInt()
+              val targetIdx = (latestActiveIndex + stepDelta).coerceIn(0, modes.lastIndex)
+              rawDragPx = 0f
+              if (targetIdx != latestActiveIndex) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectMode(modes[targetIdx])
               }
             },
+            onDragCancel = { rawDragPx = 0f },
           )
         }
         .testTag("mode_carousel"),
@@ -156,23 +159,33 @@ fun BottomControlBar(
         modes.forEachIndexed { idx, mode ->
           val selected = mode == activeMode
           val distance = abs(idx - activeIndex)
-          val itemAlpha = when (distance) {
-            0 -> 1f
-            1 -> 0.72f
-            else -> 0.36f
-          }
-          Box(
+          val itemAlpha by animateFloatAsState(
+            targetValue = when (distance) {
+              0 -> 1f
+              1 -> 0.74f
+              else -> 0.36f
+            },
+            label = "mode_alpha",
+          )
+          val itemScale by animateFloatAsState(
+            targetValue = if (selected) 1.05f else 0.96f,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "mode_scale",
+          )
+          Column(
             modifier = Modifier
               .width(itemWidth)
               .minimumInteractiveComponentSize()
               .alpha(itemAlpha)
+              .scale(itemScale)
               .clip(RoundedCornerShape(12.dp))
               .clickable(enabled = !isRecording) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSelectMode(mode)
               }
               .testTag("mode_${mode.name.lowercase()}"),
-            contentAlignment = Alignment.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
           ) {
             Text(
               text = mode.label,
@@ -180,6 +193,13 @@ fun BottomControlBar(
               color = if (selected) LeicaAmber else PureWhite,
               textAlign = TextAlign.Center,
               maxLines = 1,
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Box(
+              modifier = Modifier
+                .size(if (selected) 4.dp else 0.dp)
+                .clip(CircleShape)
+                .background(if (selected) LeicaAmber else Color.Transparent)
             )
           }
         }

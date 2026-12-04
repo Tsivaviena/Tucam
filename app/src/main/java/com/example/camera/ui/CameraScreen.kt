@@ -135,6 +135,22 @@ fun CameraScreen(
       )
     } else {
       Box(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+        val usingSat = uiState.settings.useLogicalSat && uiState.capabilities.activeCameraId == "10"
+        val effectiveMinZoom = when {
+          usingSat -> 0.6f
+          uiState.capabilities.activeCameraId == "3" -> 0.6f
+          uiState.capabilities.activeCameraId == "0" -> 1.0f
+          else -> uiState.selectedLens.defaultZoomRatio.coerceAtLeast(1.0f)
+        }
+        val effectiveMaxZoom = when {
+          usingSat -> uiState.capabilities.zoomRange.endInclusive.coerceAtLeast(30f)
+          uiState.capabilities.activeCameraId == "3" -> 6.0f
+          else -> uiState.capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
+        }
+        val canZoom = uiState.mode != CameraMode.PRO &&
+          uiState.selectedLens != TucanaLens.SELFIE &&
+          uiState.selectedLens != TucanaLens.MACRO
+
         // 1. Live 60fps Camera Viewfinder
         CameraViewfinder(
           aspectRatio = uiState.aspectRatio,
@@ -148,10 +164,17 @@ fun CameraScreen(
           aeCompStep = uiState.capabilities.aeCompStep,
           previewSize = uiState.capabilities.previewSize,
           isFrontCamera = uiState.selectedLens == TucanaLens.SELFIE,
+          zoomRatio = uiState.zoomRatio,
+          minZoom = effectiveMinZoom,
+          maxZoom = effectiveMaxZoom,
+          canPinchZoom = canZoom,
           onSurfaceAvailable = { st -> viewModel.attachSurface(st) },
           onSurfaceDestroyed = { viewModel.detachSurface() },
           onTapToFocus = { nx, ny -> viewModel.tapToFocus(nx, ny) },
           onExposureChange = { steps, dragging -> viewModel.updateExposureCompensation(steps, dragging) },
+          onPinchZoom = { ratio, dragging ->
+            viewModel.updateZoomRatio(ratio, dragging = dragging, openWheel = false)
+          },
         )
 
         // 2. Subtle Shutter Capture Flash Feedback
@@ -218,11 +241,14 @@ fun CameraScreen(
               mode = uiState.mode,
               selectedLens = uiState.selectedLens,
               zoomRatio = uiState.zoomRatio,
-              maxZoom = uiState.capabilities.zoomRange.endInclusive,
-              auxCamerasVisible = uiState.capabilities.auxCamerasVisible,
+              minZoom = effectiveMinZoom,
+              maxZoom = effectiveMaxZoom,
               isZoomWheelOpen = uiState.isZoomWheelOpen,
               onSelectLens = viewModel::selectLens,
-              onZoomChange = viewModel::updateZoomRatio,
+              onToggleZoomWheel = viewModel::toggleZoomWheel,
+              onZoomChange = { zoom, dragging, openWheel ->
+                viewModel.updateZoomRatio(zoom, dragging = dragging, openWheel = openWheel)
+              },
               onCloseWheel = { viewModel.setZoomWheelOpen(false) },
               modifier = Modifier.padding(bottom = 4.dp),
             )

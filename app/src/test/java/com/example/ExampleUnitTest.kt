@@ -48,4 +48,17 @@ class ExampleUnitTest {
     assertEquals(9f / 16f, AspectRatioOption.RATIO_16_9.ratioValue!!, 0.001f)
     assertNull(AspectRatioOption.FULL_SCREEN.ratioValue)
   }
+
+  @Test
+  fun blockedCameraIdsCacheNeverBlocksMainOrSelfie() {
+    com.example.camera.engine.CameraCharacteristicsHelper.clearBlockedCache()
+    com.example.camera.engine.CameraCharacteristicsHelper.markCameraBlocked("0")
+    com.example.camera.engine.CameraCharacteristicsHelper.markCameraBlocked("1")
+    com.example.camera.engine.CameraCharacteristicsHelper.markCameraBlocked("5")
+    assertFalse(com.example.camera.engine.CameraCharacteristicsHelper.isCameraBlocked("0"))
+    assertFalse(com.example.camera.engine.CameraCharacteristicsHelper.isCameraBlocked("1"))
+    assertTrue(com.example.camera.engine.CameraCharacteristicsHelper.isCameraBlocked("5"))
+    com.example.camera.engine.CameraCharacteristicsHelper.clearBlockedCache()
+    assertFalse(com.example.camera.engine.CameraCharacteristicsHelper.isCameraBlocked("5"))
+  }
 }

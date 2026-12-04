@@ -358,7 +358,7 @@ fun SettingsSheet(
           color = OpticalGray,
         )
         Text(
-          text = "108 MP HAL : ${if (state.capabilities.supports108Mp) "12032×9024 prêt" else "Repli résolution max"}",
+          text = "Résolution JPEG active : ${state.capabilities.activeHighResLabel ?: (if (state.capabilities.supports108Mp) "Prêt (27/108 MP)" else "Standard")}",
           style = MaterialTheme.typography.labelSmall,
           color = OpticalGray,
         )

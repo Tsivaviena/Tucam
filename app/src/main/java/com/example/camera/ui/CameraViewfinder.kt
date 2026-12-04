@@ -2,16 +2,21 @@ package com.example.camera.ui
 
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.util.Range
 import android.view.TextureView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -23,14 +28,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import android.util.Range
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +68,15 @@ import com.example.ui.theme.LeicaAmber
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TurboEmerald
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private data class TransformCacheKey(
+  val viewWidth: Int,
+  val viewHeight: Int,
+  val previewWidth: Int,
+  val previewHeight: Int,
+)
 
 @Composable
 fun CameraViewfinder(
@@ -79,14 +91,26 @@ fun CameraViewfinder(
   aeCompStep: Float,
   previewSize: android.util.Size,
   isFrontCamera: Boolean,
+  zoomRatio: Float,
+  minZoom: Float,
+  maxZoom: Float,
+  canPinchZoom: Boolean,
   onSurfaceAvailable: (SurfaceTexture) -> Unit,
   onSurfaceDestroyed: () -> Unit,
   onTapToFocus: (Float, Float) -> Unit,
   onExposureChange: (Int, Boolean) -> Unit,
+  onPinchZoom: (Float, Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
   val latestPreviewSize by rememberUpdatedState(previewSize)
+  val latestZoomRatio by rememberUpdatedState(zoomRatio)
+  val latestMinZoom by rememberUpdatedState(minZoom.coerceAtLeast(0.5f))
+  val latestMaxZoom by rememberUpdatedState(maxZoom.coerceAtLeast(minZoom + 0.5f))
+  val latestCanPinch by rememberUpdatedState(canPinchZoom && !isFrontCamera)
+  val latestOnPinchZoom by rememberUpdatedState(onPinchZoom)
+  val latestOnTapToFocus by rememberUpdatedState(onTapToFocus)
+  var isPinchingZoom by remember { mutableStateOf(false) }
 
   BoxWithConstraints(
     modifier = modifier
@@ -97,30 +121,83 @@ fun CameraViewfinder(
     val maxW = maxWidth
     val maxH = maxHeight
     val targetRatio = aspectRatio.ratioValue
-    val viewfinderModifier = if (targetRatio != null && maxW > 0.dp && maxH > 0.dp) {
+    val (targetW, targetH) = if (targetRatio != null && maxW > 0.dp && maxH > 0.dp) {
       val maxRatio = maxW.value / maxH.value
       if (maxRatio > targetRatio) {
-        Modifier
-          .height(maxH)
-          .width(maxH * targetRatio)
+        (maxH * targetRatio) to maxH
       } else {
-        Modifier
-          .width(maxW)
-          .height(maxW / targetRatio)
+        maxW to (maxW / targetRatio)
       }
     } else {
-      Modifier.fillMaxSize()
+      maxW to maxH
     }
 
+    val animW by animateDpAsState(
+      targetValue = targetW,
+      animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+      label = "vf_width",
+    )
+    val animH by animateDpAsState(
+      targetValue = targetH,
+      animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+      label = "vf_height",
+    )
+    val animCorner by animateDpAsState(
+      targetValue = if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.dp else 18.dp,
+      animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+      label = "vf_corner",
+    )
+
     Box(
-      modifier = viewfinderModifier
-        .clip(RoundedCornerShape(if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.dp else 18.dp))
+      modifier = Modifier
+        .width(animW)
+        .height(animH)
+        .clip(RoundedCornerShape(animCorner))
         .testTag("camera_viewfinder")
         .pointerInput(Unit) {
-          detectTapGestures { offset ->
-            val nx = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-            val ny = (offset.y / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-            onTapToFocus(nx, ny)
+          val touchSlop = viewConfiguration.touchSlop
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var multiTouchStarted = false
+            var totalDragDist = 0f
+            var lastSinglePos = down.position
+            var pinchZoom = latestZoomRatio.coerceIn(latestMinZoom, latestMaxZoom)
+
+            while (true) {
+              val event = awaitPointerEvent()
+              val pressedCount = event.changes.count { it.pressed }
+              if (pressedCount >= 2 && latestCanPinch) {
+                if (!multiTouchStarted) {
+                  multiTouchStarted = true
+                  pinchZoom = latestZoomRatio.coerceIn(latestMinZoom, latestMaxZoom)
+                  isPinchingZoom = true
+                }
+                val zoomChange = event.calculateZoom()
+                if (abs(zoomChange - 1f) > 0.002f) {
+                  pinchZoom = (pinchZoom * zoomChange).coerceIn(latestMinZoom, latestMaxZoom)
+                  latestOnPinchZoom(pinchZoom, true)
+                }
+                event.changes.forEach { it.consume() }
+              } else if (!multiTouchStarted && pressedCount == 1) {
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change != null) {
+                  totalDragDist += (change.position - lastSinglePos).getDistance()
+                  lastSinglePos = change.position
+                }
+              }
+
+              if (event.changes.none { it.pressed }) {
+                if (multiTouchStarted) {
+                  isPinchingZoom = false
+                  latestOnPinchZoom(pinchZoom, false)
+                } else if (totalDragDist < touchSlop) {
+                  val nx = (down.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                  val ny = (down.position.y / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                  latestOnTapToFocus(nx, ny)
+                }
+                break
+              }
+            }
           }
         },
     ) {
@@ -130,12 +207,12 @@ fun CameraViewfinder(
             isOpaque = true
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
               override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                applyCenterCropTransform(this@apply, width, height, latestPreviewSize)
+                applyCenterCropTransformIfChanged(this@apply, width, height, latestPreviewSize)
                 onSurfaceAvailable(surface)
               }
 
               override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-                applyCenterCropTransform(this@apply, width, height, latestPreviewSize)
+                applyCenterCropTransformIfChanged(this@apply, width, height, latestPreviewSize)
               }
 
               override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -150,7 +227,7 @@ fun CameraViewfinder(
         },
         update = { view ->
           if (view.width > 0 && view.height > 0) {
-            applyCenterCropTransform(view, view.width, view.height, previewSize)
+            applyCenterCropTransformIfChanged(view, view.width, view.height, previewSize)
           }
         },
         modifier = Modifier.fillMaxSize(),
@@ -198,6 +275,29 @@ fun CameraViewfinder(
         }
       }
 
+      // Live Pinch Zoom Pill
+      AnimatedVisibility(
+        visible = isPinchingZoom,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = 18.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(GlassSurface)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        ) {
+          Text(
+            text = String.format("%.1fx", zoomRatio),
+            style = MaterialTheme.typography.labelLarge,
+            color = LeicaAmber,
+          )
+        }
+      }
+
       // Tap-to-focus reticle + GCam vertical EV brightness slider
       AnimatedVisibility(
         visible = focusPointNormalized != null,
@@ -208,11 +308,14 @@ fun CameraViewfinder(
         focusPointNormalized?.let { (nx, ny) ->
           val reticleSize = 68.dp
           val reticlePx = with(LocalDensity.current) { reticleSize.toPx() }
-          val scale by animateFloatAsState(
-            targetValue = 1f,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "focus_reticle_scale",
-          )
+          val reticleScale = remember { Animatable(1.32f) }
+          LaunchedEffect(nx, ny) {
+            reticleScale.snapTo(1.32f)
+            reticleScale.animateTo(
+              targetValue = 1.0f,
+              animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
+            )
+          }
           BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wPx = with(LocalDensity.current) { maxWidth.toPx() }
             val hPx = with(LocalDensity.current) { maxHeight.toPx() }
@@ -222,7 +325,7 @@ fun CameraViewfinder(
               modifier = Modifier
                 .offset { IntOffset(xOff, yOff) }
                 .size(reticleSize)
-                .scale(scale)
+                .scale(reticleScale.value)
             ) {
               val stroke = 1.4.dp.toPx()
               drawRoundRect(
@@ -255,7 +358,8 @@ fun CameraViewfinder(
               val maxStep = aeCompRange.upper
               val span = (maxStep - minStep).coerceAtLeast(1)
               val normEv = ((exposureSteps - minStep).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-              var dragNorm by remember(exposureSteps) { mutableFloatStateOf(normEv) }
+              val latestNormEv by rememberUpdatedState(normEv)
+              var dragNorm by remember { mutableFloatStateOf(normEv) }
 
               Box(
                 modifier = Modifier
@@ -266,7 +370,7 @@ fun CameraViewfinder(
                   .background(Color(0x88101218))
                   .pointerInput(minStep, maxStep) {
                     detectVerticalDragGestures(
-                      onDragStart = { dragNorm = normEv },
+                      onDragStart = { dragNorm = latestNormEv },
                       onVerticalDrag = { _, dragAmount ->
                         dragNorm = (dragNorm - dragAmount / sliderHeightPx).coerceIn(0f, 1f)
                         val targetStep = (minStep + dragNorm * span).roundToInt().coerceIn(minStep, maxStep)
@@ -362,17 +466,19 @@ fun CameraViewfinder(
 
 /**
  * Exact CENTER_CROP matrix for TextureView in upright portrait orientation.
- * TextureView stretches the SurfaceTexture to fill (viewWidth x viewHeight) at scale (1,1).
- * Scaling by (bufferAspect/viewAspect, 1) or (1, viewAspect/bufferAspect) restores 1:1 pixels
- * while guaranteeing 100% full-bleed edge-to-edge coverage in FULL_SCREEN mode.
+ * Caches last dimensions in view.tag to skip redundant matrix resets during recompositions.
  */
-private fun applyCenterCropTransform(
+private fun applyCenterCropTransformIfChanged(
   view: TextureView,
   viewWidth: Int,
   viewHeight: Int,
   previewSize: android.util.Size,
 ) {
   if (viewWidth <= 0 || viewHeight <= 0 || previewSize.width <= 0 || previewSize.height <= 0) return
+  val key = TransformCacheKey(viewWidth, viewHeight, previewSize.width, previewSize.height)
+  if (view.tag == key) return
+  view.tag = key
+
   val matrix = Matrix()
   val centerX = viewWidth / 2f
   val centerY = viewHeight / 2f

@@ -100,6 +100,7 @@ data class SensorCapabilities(
   val isTucanaHardware: Boolean = false,
   val aeCompRange: Range<Int> = Range(-12, 12),
   val aeCompStep: Float = 1f / 6f,
+  val activeHighResLabel: String? = null,
 )
 
 data class TurboFrameMetrics(

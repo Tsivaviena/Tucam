@@ -226,13 +226,15 @@ fun TopCameraBar(
       }
     }
 
-    // Subtle single floating pill for Recording / Status / PRO / Aux Warning
+    // Subtle single floating pill for Recording / Status / 108MP Resolution / PRO / Aux Warning
     val showAuxHint = !state.capabilities.auxCamerasVisible &&
       state.selectedLens != com.example.camera.model.TucanaLens.MAIN &&
       state.selectedLens != com.example.camera.model.TucanaLens.SELFIE
+    val highResText = if (state.is108MpEnabled) state.capabilities.activeHighResLabel else null
 
     AnimatedVisibility(
-      visible = state.isRecording || state.statusBanner != null || state.mode == CameraMode.PRO ||
+      visible = state.isRecording || state.statusBanner != null || highResText != null ||
+        state.mode == CameraMode.PRO ||
         (state.turboMetrics.libraryLoaded && state.settings.turboEnabled) || showAuxHint,
       enter = fadeIn(),
       exit = fadeOut(),
@@ -273,6 +275,21 @@ fun TopCameraBar(
           ) {
             Text(
               text = state.statusBanner,
+              style = MaterialTheme.typography.labelSmall,
+              color = LeicaAmber,
+            )
+          }
+        }
+        highResText != null -> {
+          Box(
+            modifier = Modifier
+              .padding(top = 4.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(Color.Black.copy(alpha = 0.52f))
+              .padding(horizontal = 12.dp, vertical = 4.dp),
+          ) {
+            Text(
+              text = highResText,
               style = MaterialTheme.typography.labelSmall,
               color = LeicaAmber,
             )

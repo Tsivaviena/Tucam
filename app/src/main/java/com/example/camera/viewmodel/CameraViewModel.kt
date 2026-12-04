@@ -134,29 +134,41 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     if (!lens.isFront) {
       lastRearLens = lens
     }
-    val auxBlocked = !_uiState.value.capabilities.auxCamerasVisible &&
-      (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO)
+    val caps = _uiState.value.capabilities
+    val physAvailable = lens.physicalId in caps.availableIds ||
+      (_uiState.value.settings.useLogicalSat && "10" in caps.availableIds &&
+        (lens == TucanaLens.MAIN || lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X))
+    val auxBlocked = !physAvailable && (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO)
 
     _uiState.update { state ->
       val next108 = if (lens == TucanaLens.MAIN) state.is108MpEnabled else false
       val targetZoom = if (state.mode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio
+      val banner = when {
+        auxBlocked -> "Capteur ${lens.shortLabel} masqué sur pkg test (utilisez Snapcam ou Aperture)"
+        !physAvailable && (lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X) ->
+          "Zoom ${lens.shortLabel} sur capteur principal"
+        else -> null
+      }
       state.copy(
         selectedLens = lens,
         zoomRatio = if (auxBlocked) 1.0f else targetZoom,
         is108MpEnabled = next108,
+        isZoomWheelOpen = false,
         exposureCompensationSteps = 0,
-        statusBanner = if (auxBlocked) {
-          "Capteur ${lens.shortLabel} masqué sur pkg test (utilisez l'APK Snapcam ou Aperture)"
-        } else {
-          state.statusBanner
-        },
+        statusBanner = banner,
       )
     }
-    if (auxBlocked) {
+    if (!physAvailable) {
       viewModelScope.launch {
-        delay(2800L)
+        delay(2200L)
         _uiState.update { s ->
-          if (s.statusBanner?.contains("masqué sur pkg test") == true) s.copy(statusBanner = null) else s
+          if (s.statusBanner?.contains("pkg test") == true ||
+            s.statusBanner?.contains("capteur principal") == true
+          ) {
+            s.copy(statusBanner = null)
+          } else {
+            s
+          }
         }
       }
     }
@@ -175,23 +187,49 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     syncEngineConfig()
   }
 
-  fun updateZoomRatio(zoom: Float, dragging: Boolean) {
+  fun toggleZoomWheel() {
+    val state = _uiState.value
+    if (state.mode == CameraMode.PRO ||
+      state.selectedLens == TucanaLens.SELFIE ||
+      state.selectedLens == TucanaLens.MACRO
+    ) return
+    _uiState.update { it.copy(isZoomWheelOpen = !it.isZoomWheelOpen) }
+    syncEngineConfig()
+  }
+
+  fun updateZoomRatio(zoom: Float, dragging: Boolean, openWheel: Boolean = dragging) {
     val state = _uiState.value
     if (state.mode == CameraMode.PRO || state.selectedLens == TucanaLens.SELFIE) return
-    val minZoom = if (state.capabilities.auxCamerasVisible) 0.6f else 1.0f
-    val maxZoom = state.capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
+    val usingSat = state.settings.useLogicalSat && state.capabilities.activeCameraId == "10"
+    val minZoom = when {
+      usingSat -> 0.6f
+      state.capabilities.activeCameraId == "3" -> 0.6f
+      state.capabilities.activeCameraId == "0" -> 1.0f
+      else -> state.selectedLens.defaultZoomRatio.coerceAtLeast(1.0f)
+    }
+    val maxZoom = when {
+      usingSat -> state.capabilities.zoomRange.endInclusive.coerceAtLeast(30f)
+      state.capabilities.activeCameraId == "3" -> 6.0f
+      else -> state.capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
+    }
     val clamped = zoom.coerceIn(minZoom, maxZoom)
-    val matchedLens = when {
-      clamped < 0.85f -> TucanaLens.ULTRA_WIDE
-      clamped < 1.65f -> TucanaLens.MAIN
-      clamped < 3.8f -> TucanaLens.TELE_2X
-      else -> TucanaLens.TELE_5X
+    val nextLens = if (usingSat) {
+      when {
+        clamped < 0.85f -> TucanaLens.ULTRA_WIDE
+        clamped < 1.65f -> TucanaLens.MAIN
+        clamped < 3.8f -> TucanaLens.TELE_2X
+        else -> TucanaLens.TELE_5X
+      }
+    } else if (state.selectedLens == TucanaLens.MACRO) {
+      TucanaLens.MAIN
+    } else {
+      state.selectedLens
     }
     _uiState.update {
       it.copy(
         zoomRatio = clamped,
-        selectedLens = if (it.selectedLens == TucanaLens.MACRO) TucanaLens.MAIN else matchedLens,
-        isZoomWheelOpen = dragging,
+        selectedLens = nextLens,
+        isZoomWheelOpen = openWheel,
         is108MpEnabled = false,
       )
     }
@@ -253,6 +291,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         mode = if (enable) CameraMode.PHOTO else state.mode,
         selectedLens = if (enable) TucanaLens.MAIN else state.selectedLens,
         zoomRatio = if (enable) 1.0f else state.zoomRatio,
+        aspectRatio = if (enable) AspectRatioOption.RATIO_4_3 else state.aspectRatio,
+        isZoomWheelOpen = false,
         is108MpEnabled = enable,
       )
     }
