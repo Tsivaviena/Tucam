@@ -82,7 +82,7 @@ fun CameraViewfinder(
     val maxW = maxWidth
     val maxH = maxHeight
     val targetRatio = aspectRatio.ratioValue
-    val viewfinderModifier = if (targetRatio != null) {
+    val viewfinderModifier = if (targetRatio != null && maxW > 0.dp && maxH > 0.dp) {
       val maxRatio = maxW.value / maxH.value
       if (maxRatio > targetRatio) {
         Modifier

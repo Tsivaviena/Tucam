@@ -432,9 +432,10 @@ class TucanaCameraEngine(
   }
 
   @SuppressLint("MissingPermission")
-  private fun reopenCameraLocked() {
+  private fun reopenCameraLocked(overrideCameraId: String? = null) {
     if (isClosing.get()) return
-    val targetId = CameraCharacteristicsHelper.resolveTargetCameraId(cameraManager, currentMode, currentLens)
+    val targetId = overrideCameraId
+      ?: CameraCharacteristicsHelper.resolveTargetCameraId(cameraManager, currentMode, currentLens)
       ?: run {
         onError("Aucune caméra détectée sur cet appareil.")
         return
@@ -443,7 +444,15 @@ class TucanaCameraEngine(
     closeSessionAndDeviceLocked()
     currentCameraId = targetId
 
-    val chars = runCatching { cameraManager.getCameraCharacteristics(targetId) }.getOrNull() ?: return
+    val chars = runCatching { cameraManager.getCameraCharacteristics(targetId) }.getOrNull()
+    if (chars == null) {
+      if (targetId != "0" && overrideCameraId == null) {
+        reopenCameraLocked("0")
+      } else {
+        onError("Impossible de lire les caractéristiques du capteur $targetId")
+      }
+      return
+    }
     currentCharacteristics = chars
     val caps = CameraCharacteristicsHelper.readCapabilities(cameraManager, targetId, chars, currentLens)
     onCapabilitiesUpdated(caps)
@@ -466,13 +475,23 @@ class TucanaCameraEngine(
           override fun onError(camera: CameraDevice, error: Int) {
             camera.close()
             if (cameraDevice == camera) cameraDevice = null
-            onError("Erreur Camera2 ($error) sur le capteur $targetId")
+            if (targetId != "0" && targetId != "1" && overrideCameraId == null) {
+              onStatusMessage("Repli capteur principal (ID 0)")
+              reopenCameraLocked("0")
+            } else {
+              onError("Erreur Camera2 ($error) sur le capteur $targetId")
+            }
           }
         },
         cameraHandler,
       )
     }.onFailure { err ->
-      onError("Impossible d'ouvrir la caméra $targetId : ${err.localizedMessage ?: "Permission refusée"}")
+      if (targetId != "0" && targetId != "1" && overrideCameraId == null) {
+        onStatusMessage("Repli capteur principal (ID 0)")
+        reopenCameraLocked("0")
+      } else {
+        onError("Impossible d'ouvrir la caméra $targetId : ${err.localizedMessage ?: "Permission refusée"}")
+      }
     }
   }
 
@@ -555,7 +574,13 @@ class TucanaCameraEngine(
       }
 
       override fun onConfigureFailed(session: CameraCaptureSession) {
-        onError("Configuration de session impossible (capteur ${currentCameraId})")
+        val active = currentCameraId
+        if (active != null && active != "0" && active != "1") {
+          onStatusMessage("Repli capteur principal (ID 0)")
+          reopenCameraLocked("0")
+        } else {
+          onError("Configuration de session impossible (capteur $active)")
+        }
       }
     }
 

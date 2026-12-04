@@ -13,7 +13,8 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.tucam.xqmzkt"
+    val customAppId = (project.findProperty("tucamAppId") as? String)?.takeIf { it.isNotBlank() }
+    applicationId = customAppId ?: "com.aistudio.tucam.xqmzkt"
     minSdk = 24
     targetSdk = 36
     versionCode = 1

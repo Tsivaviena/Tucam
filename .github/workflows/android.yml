@@ -47,22 +47,29 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK & Run Unit Tests
+      - name: Run Unit Tests & Build Test APK (com.aistudio.tucam.xqmzkt)
         run: |
+          mkdir -p dist/test
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug testDebugUnitTest --no-daemon
+            ./gradlew testDebugUnitTest assembleDebug --no-daemon
           else
-            gradle assembleDebug testDebugUnitTest --no-daemon
+            gradle testDebugUnitTest assembleDebug --no-daemon
           fi
+          cp app/build/outputs/apk/debug/app-debug.apk dist/test/Tucam-test.apk
 
-      - name: Prepare priv-app release bundle
+      - name: Build Aperture Replacement APK (org.lineageos.aperture)
         run: |
           mkdir -p dist/Tucam/lib/arm64
+          if [ -f ./gradlew ]; then
+            ./gradlew assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon
+          else
+            gradle assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon
+          fi
           cp app/build/outputs/apk/debug/app-debug.apk dist/Tucam/Tucam.apk
           cp -r system-privapp/* dist/
 
-      - name: Upload Tucam APK & priv-app bundle
+      - name: Upload Tucam APKs & priv-app bundle
         uses: actions/upload-artifact@v4
         with:
           name: Tucam-tucana-android16

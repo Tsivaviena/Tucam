@@ -28,18 +28,17 @@ Application appareil photo minimaliste en **Kotlin + Jetpack Compose** (inspiré
 ## 1. Compiler avec GitHub Actions
 
 1. Poussez ce dépôt sur GitHub (`main` ou `master`).
-2. Le workflow `.github/workflows/android.yml` compile automatiquement l'APK et prépare le dossier prêt pour `priv-app`.
-3. Dans l'onglet **Actions** de votre dépôt GitHub, ouvrez le dernier workflow réussi et téléchargez l'artifact **`Tucam-tucana-android16`**.
+2. Le workflow `.github/workflows/android.yml` compile automatiquement deux APK :
+   - `Tucam/Tucam.apk` : avec le package **`org.lineageos.aperture`** (remplacement direct d'Aperture / LineageOS Cam — déjà autorisé sur la plupart des ROMs AOSP pour tous les capteurs auxiliaires).
+   - `test/Tucam-test.apk` : avec le package **`com.aistudio.tucam.xqmzkt`** pour tester l'application côte-à-côte comme une application normale.
+3. Dans l'onglet **Actions** de votre dépôt GitHub, téléchargez l'artifact **`Tucam-tucana-android16`**.
 
 ---
 
-## 2. Installer proprement dans `/system` (`priv-app`) sans erreur ni bootloop
+## 2. Utilisation en application normale (sans XML ni root) ou en `/system/priv-app`
 
-Sous Android 16 avec partitions dynamiques (`EROFS` / `ext4` en lecture seule), la méthode la plus propre et sans risque de bootloop consiste soit à utiliser un **module Magisk/KernelSU** (recommandé, réversible à 100 %), soit à l'intégrer lors de la **compilation de votre ROM AOSP**.
-
-### Méthode A — Module Magisk / KernelSU (Recommandée, sans risque sur partition système read-only)
-
-Créez un dossier de module avec l'arborescence suivante :
+- **Installation standard (APK normal)** : vous pouvez installer `Tucam.apk` (`org.lineageos.aperture`) ou `Tucam-test.apk` comme une application classique sans toucher au système ni ajouter de XML. Si la ROM restreint les capteurs auxiliaires en mode utilisateur, Tucam bascule automatiquement sur le capteur principal (`ID 0`) sans jamais planter.
+- **Installation système `/system/priv-app` (AOSP / Magisk / KernelSU)** : si vous souhaitez un statut privilégié complet, utilisez l'arborescence ci-dessous :
 
 ```text
 tucam-system-module/
@@ -63,12 +62,11 @@ tucam-system-module/
    - Fichiers (`Tucam.apk`, `privapp-permissions-tucam.xml`, `*.so`) : `chmod 0644` (`chown root:root`)
 2. **Contenu de `system.prop`** (copiez `system-privapp/tucam-aux.prop`) :
    ```ini
-   vendor.camera.aux.packagelist=com.aistudio.tucam.xqmzkt
-   persist.vendor.camera.privapp.list=com.aistudio.tucam.xqmzkt
+   vendor.camera.aux.packagelist=org.lineageos.aperture,com.aistudio.tucam.xqmzkt
+   persist.vendor.camera.privapp.list=org.lineageos.aperture,com.aistudio.tucam.xqmzkt
    ```
-   > **Pourquoi ?** Sur les ROMs AOSP, la HAL caméra Qualcomm/Xiaomi masque les capteurs auxiliaires (`2`, `3`, `4`, `5`, `10`) aux applications non listées dans `vendor.camera.aux.packagelist`.
-3. **Liste blanche `priv-app`** : placez `system-privapp/privapp-permissions-tucam.xml` dans `/system/system_ext/etc/permissions/` (ou `/system/etc/permissions/` si vous mettez `Tucam/` dans `/system/priv-app/`). Sans ce fichier, Android 16 bloque le démarrage si une app privilégiée demande des permissions protégées.
-4. **Test préalable en utilisateur normal** : avant même de la passer en `priv-app`, vous pouvez installer `Tucam.apk` comme une application classique (`adb install Tucam.apk`) pour vérifier l'interface et les réglages.
+   > **Note** : avec le package `org.lineageos.aperture`, la majorité des ROMs LineageOS / AOSP autorisent déjà nativement les capteurs `0, 1, 2, 3, 4, 5, 10` sans modification supplémentaire.
+3. **Liste blanche `priv-app`** : placez `system-privapp/privapp-permissions-tucam.xml` dans `/system/system_ext/etc/permissions/` (ou `/system/etc/permissions/`).
 
 ### Méthode B — Intégration directe dans les sources AOSP 16
 
