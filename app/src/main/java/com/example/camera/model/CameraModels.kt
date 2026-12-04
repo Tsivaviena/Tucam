@@ -1,0 +1,150 @@
+package com.example.camera.model
+
+import android.net.Uri
+import android.util.Range
+import android.util.Size
+
+enum class CameraMode(val label: String) {
+  NIGHT("NUIT"),
+  PORTRAIT("PORTRAIT"),
+  PHOTO("PHOTO"),
+  VIDEO("VIDÉO"),
+  PRO("PRO"),
+}
+
+enum class TucanaLens(
+  val shortLabel: String,
+  val physicalId: String,
+  val defaultZoomRatio: Float,
+  val supportsRaw: Boolean,
+  val isFront: Boolean = false,
+) {
+  ULTRA_WIDE("0.6x", "3", 0.6f, supportsRaw = true),
+  MAIN("1x", "0", 1.0f, supportsRaw = true),
+  TELE_2X("2x", "2", 2.0f, supportsRaw = false),
+  TELE_5X("5x", "5", 5.0f, supportsRaw = false),
+  MACRO("Macro", "4", 1.0f, supportsRaw = true),
+  SELFIE("Selfie", "1", 1.0f, supportsRaw = true, isFront = true),
+}
+
+enum class FlashMode {
+  OFF,
+  AUTO,
+  ON,
+  TORCH,
+}
+
+enum class HdrMode {
+  AUTO,
+  ON,
+  OFF,
+}
+
+enum class TimerOption(val seconds: Int) {
+  OFF(0),
+  THREE(3),
+  TEN(10),
+}
+
+enum class AspectRatioOption(val ratioValue: Float?) {
+  RATIO_4_3(3f / 4f),
+  RATIO_16_9(9f / 16f),
+  FULL_SCREEN(null),
+}
+
+enum class ProOutputFormat(val label: String, val description: String) {
+  JPEG("JPEG", "Traitement rapide et léger, compatible avec tous les capteurs."),
+  RAW_DNG("RAW (DNG)", "Fichier brut 10/12 bits sur capteurs 0.6x, 1x, Macro et Selfie."),
+  RAW_AND_JPEG("RAW + JPEG", "Enregistre un DNG et un JPEG simultanément sur capteurs compatibles."),
+}
+
+enum class VideoQualityOption(
+  val label: String,
+  val width: Int,
+  val height: Int,
+  val targetFps: Int,
+) {
+  UHD_4K_60("4K 60 fps", 3840, 2160, 60),
+  UHD_4K_30("4K 30 fps", 3840, 2160, 30),
+  FHD_1080P_60("1080p 60 fps", 1920, 1080, 60),
+}
+
+enum class ProParamType {
+  ISO,
+  SHUTTER,
+  FOCUS,
+  WB,
+}
+
+data class ProParameters(
+  val iso: Int? = null,
+  val shutterSpeedNs: Long? = null,
+  val focusDistance: Float? = null,
+  val wbKelvin: Int? = null,
+) {
+  val isAnyManual: Boolean
+    get() = iso != null || shutterSpeedNs != null || focusDistance != null || wbKelvin != null
+}
+
+data class SensorCapabilities(
+  val activeCameraId: String = "10",
+  val isoRange: Range<Int> = Range(100, 3200),
+  val exposureRangeNs: Range<Long> = Range(100_000L, 1_000_000_000L),
+  val minFocusDistance: Float = 10f,
+  val zoomRange: ClosedFloatingPointRange<Float> = 0.6f..50f,
+  val hardwareSupportsRaw: Boolean = false,
+  val supports108Mp: Boolean = false,
+  val previewSize: Size = Size(1440, 1080),
+  val availableIds: List<String> = emptyList(),
+  val isTucanaHardware: Boolean = false,
+)
+
+data class TurboFrameMetrics(
+  val libraryLoaded: Boolean = false,
+  val librarySource: String? = null,
+  val histogramBins: List<Float> = emptyList(),
+  val peakingPoints: List<Pair<Float, Float>> = emptyList(),
+)
+
+data class AppSettings(
+  val proOutputFormat: ProOutputFormat = ProOutputFormat.RAW_AND_JPEG,
+  val videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_60,
+  val showGrid: Boolean = true,
+  val turboEnabled: Boolean = true,
+)
+
+data class CameraUiState(
+  val mode: CameraMode = CameraMode.PHOTO,
+  val selectedLens: TucanaLens = TucanaLens.MAIN,
+  val zoomRatio: Float = 1.0f,
+  val isZoomWheelOpen: Boolean = false,
+  val flashMode: FlashMode = FlashMode.AUTO,
+  val hdrMode: HdrMode = HdrMode.AUTO,
+  val timerOption: TimerOption = TimerOption.OFF,
+  val aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
+  val is108MpEnabled: Boolean = false,
+  val proParams: ProParameters = ProParameters(),
+  val activeProParam: ProParamType? = null,
+  val settings: AppSettings = AppSettings(),
+  val capabilities: SensorCapabilities = SensorCapabilities(),
+  val turboMetrics: TurboFrameMetrics = TurboFrameMetrics(),
+  val isRecording: Boolean = false,
+  val recordingElapsedSec: Long = 0L,
+  val countdownRemaining: Int = 0,
+  val isCapturing: Boolean = false,
+  val statusBanner: String? = null,
+  val lastMediaUri: Uri? = null,
+  val lastMediaIsVideo: Boolean = false,
+  val focusPointNormalized: Pair<Float, Float>? = null,
+  val isPrivApp: Boolean = false,
+  val isSettingsOpen: Boolean = false,
+  val cameraError: String? = null,
+) {
+  val isRawActiveForCurrentShot: Boolean
+    get() =
+      mode == CameraMode.PRO &&
+        !is108MpEnabled &&
+        settings.proOutputFormat != ProOutputFormat.JPEG &&
+        selectedLens.supportsRaw &&
+        capabilities.hardwareSupportsRaw
+}

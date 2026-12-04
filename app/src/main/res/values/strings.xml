@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tucam</string>
+
+    <!-- Modes -->
+    <string name="mode_night">NUIT</string>
+    <string name="mode_portrait">PORTRAIT</string>
+    <string name="mode_photo">PHOTO</string>
+    <string name="mode_video">VIDÉO</string>
+    <string name="mode_pro">PRO</string>
+
+    <!-- Top Controls & Descriptions -->
+    <string name="cd_flash">Flash</string>
+    <string name="cd_hdr">HDR</string>
+    <string name="cd_timer">Minuteur</string>
+    <string name="cd_aspect_ratio">Format d\'image</string>
+    <string name="cd_108mp">Mode 108 MP</string>
+    <string name="cd_settings">Paramètres</string>
+    <string name="cd_shutter">Déclencheur</string>
+    <string name="cd_switch_camera">Changer de caméra</string>
+    <string name="cd_last_photo">Dernier média capturé</string>
+    <string name="cd_macro">Objectif Macro</string>
+    <string name="cd_close">Fermer</string>
+
+    <!-- Labels -->
+    <string name="label_108mp">108 MP</string>
+    <string name="label_macro">Macro</string>
+    <string name="label_hdr_auto">HDR A</string>
+    <string name="label_hdr_on">HDR</string>
+    <string name="label_hdr_off">HDR ✕</string>
+    <string name="label_ratio_4_3">4:3</string>
+    <string name="label_ratio_16_9">16:9</string>
+    <string name="label_ratio_full">Plein</string>
+    <string name="label_timer_off">0s</string>
+    <string name="label_timer_3s">3s</string>
+    <string name="label_timer_10s">10s</string>
+
+    <!-- PRO Controls -->
+    <string name="pro_iso">ISO</string>
+    <string name="pro_shutter">Vitesse</string>
+    <string name="pro_focus">M. au point</string>
+    <string name="pro_wb">Balance</string>
+    <string name="pro_auto">AUTO</string>
+    <string name="pro_raw_blocked">RAW indisponible sur 2x / 5x</string>
+
+    <!-- Permissions -->
+    <string name="perm_title">Accès à la caméra requis</string>
+    <string name="perm_subtitle">Tucam nécessite la caméra (et le micro pour la vidéo) afin de piloter les capteurs du Mi Note 10.</string>
+    <string name="perm_grant">Autoriser la caméra</string>
+    <string name="perm_settings">Ouvrir les paramètres</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Paramètres Tucam</string>
+    <string name="settings_pro_format_title">Format de sortie en mode PRO</string>
+    <string name="settings_pro_format_desc">Les capteurs 2x (ID 2) et 5x (ID 5) basculent automatiquement en JPEG car ils ne supportent pas le RAW.</string>
+    <string name="settings_video_title">Qualité vidéo</string>
+    <string name="settings_grid_title">Grille des tiers</string>
+    <string name="settings_turbo_title">Mode Turbo (C++ JNI)</string>
+    <string name="settings_turbo_desc">Affiche l\'histogramme et le surlignage de netteté si libtucana_turbo.so est chargée.</string>
+    <string name="settings_turbo_loaded">Bibliothèque détectée et active</string>
+    <string name="settings_turbo_missing">Mode autonome (libtucana_turbo.so absente)</string>
+    <string name="settings_hal_info">Informations matérielles Tucana</string>
+    <string name="settings_system_badge_priv">Mode Système / Privilégié</string>
+    <string name="settings_system_badge_user">Mode Utilisateur (Test sûr)</string>
+
+    <!-- Capture Feedback -->
+    <string name="capture_saving_108mp">Assemblage 108 MP…</string>
+    <string name="capture_saving_night">Traitement SuperNight…</string>
+    <string name="capture_saved">Enregistré dans DCIM/Camera</string>
+</resources>

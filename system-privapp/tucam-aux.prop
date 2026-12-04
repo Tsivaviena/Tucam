@@ -1,0 +1,4 @@
+# Propriétés HAL Qualcomm / Xiaomi pour exposer tous les capteurs physiques (0,1,2,3,4,5,10)
+# À ajouter dans /vendor/build.prop ou via module Magisk (resetprop / system.prop)
+vendor.camera.aux.packagelist=com.aistudio.tucam.xqmzkt
+persist.vendor.camera.privapp.list=com.aistudio.tucam.xqmzkt

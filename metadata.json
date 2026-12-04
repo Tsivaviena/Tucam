@@ -1,0 +1,6 @@
+{
+  "name": "Tucam",
+  "description": "Application appareil photo système sur mesure pour Xiaomi Mi Note 10 (tucana) sous Android 16, inspirée d'iOS et d'OxygenOS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
