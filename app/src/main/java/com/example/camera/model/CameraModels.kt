@@ -96,6 +96,7 @@ data class SensorCapabilities(
   val supports108Mp: Boolean = false,
   val previewSize: Size = Size(1440, 1080),
   val availableIds: List<String> = emptyList(),
+  val auxCamerasVisible: Boolean = false,
   val isTucanaHardware: Boolean = false,
 )
 

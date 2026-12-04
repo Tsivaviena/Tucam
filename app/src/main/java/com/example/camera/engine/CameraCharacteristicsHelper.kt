@@ -2,6 +2,7 @@ package com.example.camera.engine
 
 import android.graphics.ImageFormat
 import android.graphics.Rect
+import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.params.RggbChannelVector
@@ -44,7 +45,6 @@ object CameraCharacteristicsHelper {
       return findMainBackFallback(cameraManager, available)
     }
 
-    // Auto modes (PHOTO, VIDEO, NIGHT, PORTRAIT): prefer logical camera "10" for seamless SAT
     if ("10" in available) {
       if (lens == TucanaLens.ULTRA_WIDE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val logicalChars = runCatching { cameraManager.getCameraCharacteristics("10") }.getOrNull()
@@ -84,6 +84,7 @@ object CameraCharacteristicsHelper {
     activeCameraId: String,
     characteristics: CameraCharacteristics,
     lens: TucanaLens,
+    aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
   ): SensorCapabilities {
     val availableIds = runCatching { cameraManager.cameraIdList.toList() }.getOrElse { emptyList() }
     val isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
@@ -97,18 +98,19 @@ object CameraCharacteristicsHelper {
 
     val zoomRange = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       val r = characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-      if (r != null) r.lower..r.upper else 1f..8f
+      if (r != null) r.lower..r.upper else 1f..10f
     } else {
-      val maxDigital = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 8f
+      val maxDigital = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 10f
       1f..maxDigital.coerceAtLeast(1f)
     }
 
     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
     val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
-    val supports108Mp = jpegSizes.any { it.width >= 12000 && it.height >= 9000 }
-    val previewSize = choosePreviewSize(characteristics, AspectRatioOption.RATIO_4_3)
-    val isTucana = Build.DEVICE.equals("tucana", ignoreCase = true) ||
-      ("10" in availableIds && "3" in availableIds && "5" in availableIds)
+    val supports108Mp = jpegSizes.any { it.width >= 12000 && it.height >= 9000 } ||
+      (activeCameraId == "0" || activeCameraId == "10")
+    val previewSize = choosePreviewSize(characteristics, aspectRatio)
+    val auxVisible = availableIds.any { it in listOf("2", "3", "4", "5", "10") }
+    val isTucana = Build.DEVICE.equals("tucana", ignoreCase = true) || auxVisible
 
     return SensorCapabilities(
       activeCameraId = activeCameraId,
@@ -120,6 +122,7 @@ object CameraCharacteristicsHelper {
       supports108Mp = supports108Mp,
       previewSize = previewSize,
       availableIds = availableIds,
+      auxCamerasVisible = auxVisible,
       isTucanaHardware = isTucana,
     )
   }
@@ -129,18 +132,18 @@ object CameraCharacteristicsHelper {
     aspectRatio: AspectRatioOption,
   ): Size {
     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-    val sizes = map?.getOutputSizes(android.graphics.SurfaceTexture::class.java)?.toList()
+    val sizes = map?.getOutputSizes(SurfaceTexture::class.java)?.toList()
       ?: return Size(1440, 1080)
     val targetRatio = when (aspectRatio) {
       AspectRatioOption.RATIO_4_3 -> 4f / 3f
       AspectRatioOption.RATIO_16_9 -> 16f / 9f
-      AspectRatioOption.FULL_SCREEN -> 20f / 9f
+      AspectRatioOption.FULL_SCREEN -> 19.5f / 9f
     }
     return sizes
-      .filter { it.width in 640..1920 && it.height in 480..1440 }
+      .filter { it.width in 640..2400 && it.height in 480..1440 }
       .minByOrNull { size ->
         val r = size.width.toFloat() / size.height.toFloat()
-        abs(r - targetRatio) * 10f - (size.width / 2000f)
+        abs(r - targetRatio) * 12f - (size.width / 4000f)
       }
       ?: sizes.firstOrNull { it.width <= 1920 }
       ?: Size(1440, 1080)
@@ -150,13 +153,15 @@ object CameraCharacteristicsHelper {
     characteristics: CameraCharacteristics,
     aspectRatio: AspectRatioOption,
     is108Mp: Boolean,
+    allow108MpStream: Boolean = true,
   ): Size {
     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
     val sizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
     if (sizes.isEmpty()) return Size(4000, 3000)
 
-    if (is108Mp) {
+    if (is108Mp && allow108MpStream) {
       sizes.firstOrNull { it.width == 12032 && it.height == 9024 }?.let { return it }
+      // Fall back to highest standard resolution in StreamConfigurationMap if 12032x9024 isn't exposed
       return sizes.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: sizes.first()
     }
 

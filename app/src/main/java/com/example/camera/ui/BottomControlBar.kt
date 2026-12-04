@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,8 +21,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,7 +45,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -52,20 +58,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.camera.model.AspectRatioOption
 import com.example.camera.model.CameraMode
-import com.example.ui.theme.GlassChip
 import com.example.ui.theme.LeicaAmber
-import com.example.ui.theme.OpticalGray
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RecordingRed
-import com.example.ui.theme.SubtleBorder
+import kotlin.math.abs
 
 @Composable
 fun BottomControlBar(
   activeMode: CameraMode,
+  aspectRatio: AspectRatioOption,
   isRecording: Boolean,
   isCapturing: Boolean,
   lastMediaUri: Uri?,
@@ -78,39 +85,54 @@ fun BottomControlBar(
 ) {
   val haptic = LocalHapticFeedback.current
   val modes = CameraMode.entries
+  val activeIndex = modes.indexOf(activeMode).coerceAtLeast(0)
+  val scrimAlpha = if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.52f else 0.84f
 
   Column(
     modifier = modifier
       .fillMaxWidth()
       .background(
         Brush.verticalGradient(
-          colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f), Color.Black.copy(alpha = 0.88f))
+          colors = listOf(
+            Color.Transparent,
+            Color.Black.copy(alpha = scrimAlpha * 0.65f),
+            Color.Black.copy(alpha = scrimAlpha),
+          )
         )
       )
       .navigationBarsPadding()
-      .padding(top = 10.dp, bottom = 14.dp, start = 16.dp, end = 16.dp),
+      .padding(top = 6.dp, bottom = 14.dp, start = 16.dp, end = 16.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    // Horizontal swipeable mode carousel
+    // Centered iOS / HyperOS horizontal mode wheel
     var dragAccum by remember { mutableFloatStateOf(0f) }
-    Row(
+    val itemWidth = 82.dp
+    val animatedShift by animateDpAsState(
+      targetValue = itemWidth * (2 - activeIndex), // center item index 2 at 0 offset
+      animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+      label = "mode_carousel_shift",
+    )
+
+    BoxWithConstraints(
       modifier = Modifier
-        .widthIn(max = 520.dp)
+        .widthIn(max = 460.dp)
         .fillMaxWidth()
+        .height(36.dp)
+        .clipToBounds()
         .pointerInput(activeMode, isRecording) {
           if (isRecording) return@pointerInput
           detectHorizontalDragGestures(
             onDragStart = { dragAccum = 0f },
             onHorizontalDrag = { _, delta ->
               dragAccum += delta
-              if (dragAccum > 68f) {
+              if (dragAccum > 58f) {
                 val idx = modes.indexOf(activeMode)
                 if (idx > 0) {
                   haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                   onSelectMode(modes[idx - 1])
                 }
                 dragAccum = 0f
-              } else if (dragAccum < -68f) {
+              } else if (dragAccum < -58f) {
                 val idx = modes.indexOf(activeMode)
                 if (idx < modes.lastIndex) {
                   haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -121,37 +143,45 @@ fun BottomControlBar(
             },
           )
         }
-        .padding(vertical = 6.dp)
         .testTag("mode_carousel"),
-      horizontalArrangement = Arrangement.SpaceEvenly,
-      verticalAlignment = Alignment.CenterVertically,
+      contentAlignment = Alignment.Center,
     ) {
-      modes.forEach { mode ->
-        val selected = mode == activeMode
-        Column(
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !isRecording) {
-              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectMode(mode)
-            }
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .testTag("mode_${mode.name.lowercase()}"),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Text(
-            text = mode.label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) LeicaAmber else OpticalGray,
-          )
-          Spacer(modifier = Modifier.height(4.dp))
+      Row(
+        modifier = Modifier
+          .wrapContentWidth(unbounded = true)
+          .offset(x = animatedShift),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        modes.forEachIndexed { idx, mode ->
+          val selected = mode == activeMode
+          val distance = abs(idx - activeIndex)
+          val itemAlpha = when (distance) {
+            0 -> 1f
+            1 -> 0.72f
+            else -> 0.36f
+          }
           Box(
             modifier = Modifier
-              .size(if (selected) 5.dp else 0.dp)
-              .clip(CircleShape)
-              .background(LeicaAmber)
-          )
+              .width(itemWidth)
+              .minimumInteractiveComponentSize()
+              .alpha(itemAlpha)
+              .clip(RoundedCornerShape(12.dp))
+              .clickable(enabled = !isRecording) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectMode(mode)
+              }
+              .testTag("mode_${mode.name.lowercase()}"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = mode.label,
+              style = MaterialTheme.typography.labelLarge,
+              color = if (selected) LeicaAmber else PureWhite,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+            )
+          }
         }
       }
     }
@@ -166,14 +196,12 @@ fun BottomControlBar(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      // Circular last photo thumbnail
       Box(
         modifier = Modifier
-          .padding(start = 12.dp)
-          .size(50.dp)
+          .padding(start = 16.dp)
+          .size(48.dp)
           .clip(CircleShape)
-          .background(GlassChip)
-          .border(1.2.dp, SubtleBorder, CircleShape)
+          .background(Color.White.copy(alpha = 0.14f))
           .clickable(onClick = onLastPhotoClick)
           .testTag("last_photo_button"),
         contentAlignment = Alignment.Center,
@@ -200,13 +228,12 @@ fun BottomControlBar(
           Icon(
             imageVector = Icons.Outlined.PhotoLibrary,
             contentDescription = stringResource(R.string.cd_last_photo),
-            tint = OpticalGray,
+            tint = PureWhite.copy(alpha = 0.85f),
             modifier = Modifier.size(22.dp),
           )
         }
       }
 
-      // Large white animated shutter button (morphs for Video mode)
       var isPressed by remember { mutableStateOf(false) }
       val shutterScale by animateFloatAsState(
         targetValue = when {
@@ -218,26 +245,23 @@ fun BottomControlBar(
         label = "shutter_scale",
       )
       val innerColor by animateColorAsState(
-        targetValue = when {
-          activeMode == CameraMode.VIDEO -> RecordingRed
-          else -> PureWhite
-        },
+        targetValue = if (activeMode == CameraMode.VIDEO) RecordingRed else PureWhite,
         label = "shutter_inner_color",
       )
       val innerSize by animateDpAsState(
-        targetValue = if (isRecording) 28.dp else 60.dp,
+        targetValue = if (isRecording) 26.dp else 58.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "shutter_inner_size",
       )
       val innerCorner by animateDpAsState(
-        targetValue = if (isRecording) 8.dp else 30.dp,
+        targetValue = if (isRecording) 8.dp else 29.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "shutter_inner_corner",
       )
 
       Box(
         modifier = Modifier
-          .size(76.dp)
+          .size(72.dp)
           .clip(CircleShape)
           .border(3.dp, PureWhite, CircleShape)
           .pointerInput(Unit) {
@@ -265,7 +289,6 @@ fun BottomControlBar(
         )
       }
 
-      // Selfie Switch Button
       IconButton(
         onClick = {
           haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -273,18 +296,17 @@ fun BottomControlBar(
         },
         enabled = !isRecording,
         modifier = Modifier
-          .padding(end = 12.dp)
-          .size(50.dp)
+          .padding(end = 16.dp)
+          .size(48.dp)
           .clip(CircleShape)
-          .background(GlassChip)
-          .border(1.dp, SubtleBorder, CircleShape)
+          .background(Color.White.copy(alpha = 0.14f))
           .testTag("switch_camera_button"),
       ) {
         Icon(
           imageVector = Icons.Rounded.Cameraswitch,
           contentDescription = stringResource(R.string.cd_switch_camera),
           tint = PureWhite,
-          modifier = Modifier.size(24.dp),
+          modifier = Modifier.size(23.dp),
         )
       }
     }

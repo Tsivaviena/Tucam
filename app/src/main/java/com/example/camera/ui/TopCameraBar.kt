@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,13 +47,10 @@ import com.example.camera.model.CameraUiState
 import com.example.camera.model.FlashMode
 import com.example.camera.model.HdrMode
 import com.example.camera.model.TimerOption
-import com.example.ui.theme.GlassChip
-import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.LeicaAmber
 import com.example.ui.theme.OpticalGray
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RecordingRed
-import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.TurboEmerald
 
 @Composable
@@ -68,16 +64,22 @@ fun TopCameraBar(
   onSettingsClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val topScrimAlpha = if (state.aspectRatio == AspectRatioOption.FULL_SCREEN) 0.48f else 0.72f
+
   Column(
     modifier = modifier
       .fillMaxWidth()
       .background(
         Brush.verticalGradient(
-          colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.28f), Color.Transparent)
+          colors = listOf(
+            Color.Black.copy(alpha = topScrimAlpha),
+            Color.Black.copy(alpha = topScrimAlpha * 0.45f),
+            Color.Transparent,
+          )
         )
       )
       .statusBarsPadding()
-      .padding(horizontal = 12.dp, vertical = 6.dp),
+      .padding(horizontal = 10.dp, vertical = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     Row(
@@ -87,7 +89,6 @@ fun TopCameraBar(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      // Flash
       IconButton(
         onClick = onFlashClick,
         modifier = Modifier
@@ -104,11 +105,10 @@ fun TopCameraBar(
           imageVector = icon,
           contentDescription = stringResource(R.string.cd_flash),
           tint = tint,
-          modifier = Modifier.size(22.dp),
+          modifier = Modifier.size(21.dp),
         )
       }
 
-      // HDR pill
       val hdrLabel = when (state.hdrMode) {
         HdrMode.AUTO -> stringResource(R.string.label_hdr_auto)
         HdrMode.ON -> stringResource(R.string.label_hdr_on)
@@ -124,7 +124,7 @@ fun TopCameraBar(
           .minimumInteractiveComponentSize()
           .clip(RoundedCornerShape(16.dp))
           .clickable(onClick = onHdrClick)
-          .padding(horizontal = 10.dp, vertical = 6.dp)
+          .padding(horizontal = 8.dp, vertical = 6.dp)
           .testTag("hdr_button"),
         contentAlignment = Alignment.Center,
       ) {
@@ -135,7 +135,6 @@ fun TopCameraBar(
         )
       }
 
-      // Timer
       Box(
         modifier = Modifier
           .minimumInteractiveComponentSize()
@@ -149,7 +148,7 @@ fun TopCameraBar(
           Icon(
             imageVector = Icons.Outlined.Timer,
             contentDescription = stringResource(R.string.cd_timer),
-            tint = if (state.timerOption == TimerOption.OFF) OpticalGray else LeicaAmber,
+            tint = if (state.timerOption == TimerOption.OFF) PureWhite else LeicaAmber,
             modifier = Modifier.size(20.dp),
           )
           if (state.timerOption != TimerOption.OFF) {
@@ -163,7 +162,6 @@ fun TopCameraBar(
         }
       }
 
-      // Aspect Ratio
       val ratioLabel = when (state.aspectRatio) {
         AspectRatioOption.RATIO_4_3 -> stringResource(R.string.label_ratio_4_3)
         AspectRatioOption.RATIO_16_9 -> stringResource(R.string.label_ratio_16_9)
@@ -194,30 +192,25 @@ fun TopCameraBar(
         }
       }
 
-      // 108 MP Toggle
       Box(
         modifier = Modifier
           .minimumInteractiveComponentSize()
-          .clip(RoundedCornerShape(18.dp))
-          .background(if (state.is108MpEnabled) LeicaAmber else GlassChip)
-          .border(
-            width = 1.dp,
-            color = if (state.is108MpEnabled) LeicaAmber else SubtleBorder,
-            shape = RoundedCornerShape(18.dp),
+          .clip(RoundedCornerShape(14.dp))
+          .background(
+            if (state.is108MpEnabled) LeicaAmber else Color.White.copy(alpha = 0.14f)
           )
           .clickable(onClick = on108MpClick)
-          .padding(horizontal = 10.dp, vertical = 6.dp)
+          .padding(horizontal = 10.dp, vertical = 5.dp)
           .testTag("button_108mp"),
         contentAlignment = Alignment.Center,
       ) {
         Text(
           text = stringResource(R.string.label_108mp),
-          style = MaterialTheme.typography.labelMedium,
+          style = MaterialTheme.typography.labelSmall,
           color = if (state.is108MpEnabled) Color.Black else PureWhite,
         )
       }
 
-      // Settings
       IconButton(
         onClick = onSettingsClick,
         modifier = Modifier
@@ -228,14 +221,19 @@ fun TopCameraBar(
           imageVector = Icons.Outlined.Tune,
           contentDescription = stringResource(R.string.cd_settings),
           tint = PureWhite,
-          modifier = Modifier.size(22.dp),
+          modifier = Modifier.size(21.dp),
         )
       }
     }
 
-    // Active Video Recording Chronometer OR Status Chip
+    // Subtle single floating pill for Recording / Status / PRO / Aux Warning
+    val showAuxHint = !state.capabilities.auxCamerasVisible &&
+      state.selectedLens != com.example.camera.model.TucanaLens.MAIN &&
+      state.selectedLens != com.example.camera.model.TucanaLens.SELFIE
+
     AnimatedVisibility(
-      visible = state.isRecording || state.statusBanner != null || state.mode == CameraMode.PRO || state.turboMetrics.libraryLoaded,
+      visible = state.isRecording || state.statusBanner != null || state.mode == CameraMode.PRO ||
+        (state.turboMetrics.libraryLoaded && state.settings.turboEnabled) || showAuxHint,
       enter = fadeIn(),
       exit = fadeOut(),
     ) {
@@ -247,20 +245,20 @@ fun TopCameraBar(
             modifier = Modifier
               .padding(top = 4.dp)
               .clip(RoundedCornerShape(16.dp))
-              .background(RecordingRed.copy(alpha = 0.88f))
+              .background(RecordingRed.copy(alpha = 0.9f))
               .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Box(
               modifier = Modifier
-                .size(8.dp)
+                .size(7.dp)
                 .clip(CircleShape)
                 .background(PureWhite)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
               text = "%02d:%02d  •  %s".format(mins, secs, state.settings.videoQuality.label),
-              style = MaterialTheme.typography.labelMedium,
+              style = MaterialTheme.typography.labelSmall,
               color = PureWhite,
             )
           }
@@ -269,13 +267,13 @@ fun TopCameraBar(
           Box(
             modifier = Modifier
               .padding(top = 4.dp)
-              .clip(RoundedCornerShape(16.dp))
-              .background(GlassSurface)
+              .clip(RoundedCornerShape(14.dp))
+              .background(Color.Black.copy(alpha = 0.52f))
               .padding(horizontal = 12.dp, vertical = 4.dp),
           ) {
             Text(
               text = state.statusBanner,
-              style = MaterialTheme.typography.labelMedium,
+              style = MaterialTheme.typography.labelSmall,
               color = LeicaAmber,
             )
           }
@@ -290,15 +288,14 @@ fun TopCameraBar(
             modifier = Modifier
               .padding(top = 4.dp)
               .clip(RoundedCornerShape(14.dp))
-              .background(GlassSurface)
-              .border(0.8.dp, SubtleBorder, RoundedCornerShape(14.dp))
-              .padding(horizontal = 10.dp, vertical = 3.dp),
+              .background(Color.Black.copy(alpha = 0.52f))
+              .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(
-              text = "CAPTEUR ID ${state.capabilities.activeCameraId}  •  $rawText",
+              text = "ID ${state.capabilities.activeCameraId}  •  $rawText",
               style = MaterialTheme.typography.labelSmall,
-              color = if (state.isRawActiveForCurrentShot) LeicaAmber else OpticalGray,
+              color = if (state.isRawActiveForCurrentShot) LeicaAmber else PureWhite,
             )
             if (state.turboMetrics.libraryLoaded && state.settings.turboEnabled) {
               Spacer(modifier = Modifier.width(8.dp))
@@ -310,16 +307,32 @@ fun TopCameraBar(
             }
           }
         }
+        showAuxHint -> {
+          Box(
+            modifier = Modifier
+              .padding(top = 4.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(Color.Black.copy(alpha = 0.52f))
+              .padding(horizontal = 12.dp, vertical = 4.dp),
+          ) {
+            Text(
+              text = "Capteur ID ${state.capabilities.activeCameraId} (Zoom %.1fx • pkg test)"
+                .format(state.zoomRatio),
+              style = MaterialTheme.typography.labelSmall,
+              color = OpticalGray,
+            )
+          }
+        }
         state.turboMetrics.libraryLoaded && state.settings.turboEnabled -> {
           Box(
             modifier = Modifier
               .padding(top = 4.dp)
               .clip(RoundedCornerShape(14.dp))
-              .background(GlassSurface)
+              .background(Color.Black.copy(alpha = 0.52f))
               .padding(horizontal = 10.dp, vertical = 3.dp),
           ) {
             Text(
-              text = "TURBO C++ ACTIF",
+              text = "TURBO C++",
               style = MaterialTheme.typography.labelSmall,
               color = TurboEmerald,
             )

@@ -10,7 +10,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -56,16 +55,14 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.camera.model.CameraMode
 import com.example.camera.model.TucanaLens
-import com.example.ui.theme.GlassChip
-import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.LeicaAmber
 import com.example.ui.theme.OpticalGray
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SubtleBorder
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.ln
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -75,6 +72,7 @@ fun LensSelectorAndDial(
   selectedLens: TucanaLens,
   zoomRatio: Float,
   maxZoom: Float,
+  auxCamerasVisible: Boolean,
   isZoomWheelOpen: Boolean,
   onSelectLens: (TucanaLens) -> Unit,
   onZoomChange: (Float, Boolean) -> Unit,
@@ -83,12 +81,12 @@ fun LensSelectorAndDial(
 ) {
   val haptic = LocalHapticFeedback.current
   val canUseZoomWheel = mode != CameraMode.PRO && selectedLens != TucanaLens.SELFIE && selectedLens != TucanaLens.MACRO
+  val minZoom = if (auxCamerasVisible) 0.6f else 1.0f
 
   Column(
     modifier = modifier.fillMaxWidth(),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    // Semi-circular iOS-style graduated zoom wheel
     AnimatedVisibility(
       visible = isZoomWheelOpen && canUseZoomWheel,
       enter = fadeIn() + slideInVertically { it / 2 },
@@ -96,15 +94,13 @@ fun LensSelectorAndDial(
     ) {
       SemiCircularZoomDial(
         zoomRatio = zoomRatio,
+        minZoom = minZoom,
         maxZoom = maxZoom.coerceAtLeast(10f),
-        onZoomChange = { z, dragging ->
-          onZoomChange(z, dragging)
-        },
+        onZoomChange = onZoomChange,
         onClose = onCloseWheel,
       )
     }
 
-    // Lens selector pills (0.6x, 1x, 2x, 5x, Macro)
     val lenses = listOf(
       TucanaLens.ULTRA_WIDE,
       TucanaLens.MAIN,
@@ -115,21 +111,21 @@ fun LensSelectorAndDial(
 
     var dragZoomAccum by remember(zoomRatio) { mutableFloatStateOf(zoomRatio) }
 
+    // Sleek iOS/HyperOS single frosted capsule without double borders
     Row(
       modifier = Modifier
-        .clip(RoundedCornerShape(28.dp))
-        .background(GlassSurface)
-        .border(0.8.dp, SubtleBorder, RoundedCornerShape(28.dp))
-        .pointerInput(canUseZoomWheel, maxZoom) {
+        .clip(RoundedCornerShape(24.dp))
+        .background(Color(0x7A101218))
+        .pointerInput(canUseZoomWheel, minZoom, maxZoom) {
           if (!canUseZoomWheel) return@pointerInput
           detectHorizontalDragGestures(
             onDragStart = {
-              dragZoomAccum = zoomRatio
+              dragZoomAccum = zoomRatio.coerceIn(minZoom, maxZoom.coerceAtLeast(10f))
               onZoomChange(dragZoomAccum, true)
             },
             onHorizontalDrag = { _, dragAmount ->
               val factor = exp(-dragAmount / 260f)
-              dragZoomAccum = (dragZoomAccum * factor).coerceIn(0.6f, maxZoom.coerceAtLeast(10f))
+              dragZoomAccum = (dragZoomAccum * factor).coerceIn(minZoom, maxZoom.coerceAtLeast(10f))
               onZoomChange(dragZoomAccum, true)
             },
             onDragEnd = {
@@ -137,7 +133,7 @@ fun LensSelectorAndDial(
             },
           )
         }
-        .padding(horizontal = 6.dp, vertical = 4.dp)
+        .padding(horizontal = 5.dp, vertical = 4.dp)
         .testTag("lens_selector_row"),
       horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -145,7 +141,7 @@ fun LensSelectorAndDial(
       lenses.forEach { lens ->
         val isSelected = selectedLens == lens
         val scale by animateFloatAsState(
-          targetValue = if (isSelected) 1.08f else 1f,
+          targetValue = if (isSelected) 1.06f else 0.94f,
           animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
           label = "lens_pill_scale",
         )
@@ -159,14 +155,11 @@ fun LensSelectorAndDial(
 
         Box(
           modifier = Modifier
-            .size(40.dp)
+            .size(36.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(if (isSelected) PureWhite.copy(alpha = 0.22f) else GlassChip.copy(alpha = 0.55f))
-            .border(
-              width = if (isSelected) 1.2.dp else 0.5.dp,
-              color = if (isSelected) LeicaAmber else SubtleBorder,
-              shape = CircleShape,
+            .background(
+              if (isSelected) Color.White.copy(alpha = 0.20f) else Color.Transparent
             )
             .clickable {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -179,14 +172,14 @@ fun LensSelectorAndDial(
             Icon(
               imageVector = Icons.Outlined.Spa,
               contentDescription = stringResource(R.string.cd_macro),
-              tint = if (isSelected) LeicaAmber else PureWhite,
-              modifier = Modifier.size(18.dp),
+              tint = if (isSelected) LeicaAmber else PureWhite.copy(alpha = 0.85f),
+              modifier = Modifier.size(17.dp),
             )
           } else {
             Text(
               text = labelText,
               style = MaterialTheme.typography.labelSmall,
-              color = if (isSelected) LeicaAmber else PureWhite,
+              color = if (isSelected) LeicaAmber else PureWhite.copy(alpha = 0.85f),
             )
           }
         }
@@ -198,12 +191,12 @@ fun LensSelectorAndDial(
 @Composable
 private fun SemiCircularZoomDial(
   zoomRatio: Float,
+  minZoom: Float,
   maxZoom: Float,
   onZoomChange: (Float, Boolean) -> Unit,
   onClose: () -> Unit,
 ) {
   val haptic = LocalHapticFeedback.current
-  val minZoom = 0.6f
   val logMin = ln(minZoom)
   val logMax = ln(maxZoom)
   var lastStopIndex by remember { mutableFloatStateOf(-1f) }
@@ -211,10 +204,9 @@ private fun SemiCircularZoomDial(
   Column(
     modifier = Modifier
       .padding(bottom = 8.dp)
-      .width(300.dp)
+      .width(296.dp)
       .clip(RoundedCornerShape(24.dp))
-      .background(GlassSurface)
-      .border(0.8.dp, SubtleBorder, RoundedCornerShape(24.dp))
+      .background(Color(0x99101218))
       .padding(top = 8.dp, bottom = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
@@ -250,8 +242,8 @@ private fun SemiCircularZoomDial(
     Box(
       modifier = Modifier
         .fillMaxWidth()
-        .height(92.dp)
-        .pointerInput(maxZoom) {
+        .height(86.dp)
+        .pointerInput(minZoom, maxZoom) {
           detectHorizontalDragGestures(
             onHorizontalDrag = { _, dragAmount ->
               val currentNorm = ((ln(zoomRatio.coerceIn(minZoom, maxZoom)) - logMin) / (logMax - logMin))
@@ -269,7 +261,7 @@ private fun SemiCircularZoomDial(
         }
         .testTag("zoom_wheel_canvas"),
     ) {
-      Canvas(modifier = Modifier.fillMaxWidth().height(92.dp)) {
+      Canvas(modifier = Modifier.fillMaxWidth().height(86.dp)) {
         val centerX = size.width / 2f
         val radius = size.width * 0.72f
         val arcCenterY = radius + 16.dp.toPx()
@@ -277,7 +269,6 @@ private fun SemiCircularZoomDial(
         val norm = ((ln(zoomRatio.coerceIn(minZoom, maxZoom)) - logMin) / (logMax - logMin))
           .coerceIn(0f, 1f)
 
-        // Subtle outer arc guide
         drawArc(
           color = SubtleBorder,
           startAngle = 225f,
@@ -288,7 +279,6 @@ private fun SemiCircularZoomDial(
           style = Stroke(width = 1.dp.toPx()),
         )
 
-        // Graduated radial ticks rotating around center needle (-90 deg)
         val totalTicks = 40
         val sweepDeg = 76f
         for (i in 0..totalTicks) {
@@ -317,7 +307,6 @@ private fun SemiCircularZoomDial(
           }
         }
 
-        // Fixed amber center pointer
         drawLine(
           color = LeicaAmber,
           start = Offset(centerX, arcCenterY - radius - 8.dp.toPx()),

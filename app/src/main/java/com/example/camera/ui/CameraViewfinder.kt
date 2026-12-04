@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ fun CameraViewfinder(
   modifier: Modifier = Modifier,
 ) {
   var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+  val latestPreviewSize by rememberUpdatedState(previewSize)
 
   BoxWithConstraints(
     modifier = modifier
@@ -99,12 +101,12 @@ fun CameraViewfinder(
 
     Box(
       modifier = viewfinderModifier
-        .clip(RoundedCornerShape(if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.dp else 12.dp))
+        .clip(RoundedCornerShape(if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.dp else 18.dp))
         .testTag("camera_viewfinder")
         .pointerInput(Unit) {
           detectTapGestures { offset ->
-            val nx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-            val ny = (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
+            val nx = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val ny = (offset.y / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
             onTapToFocus(nx, ny)
           }
         },
@@ -115,12 +117,12 @@ fun CameraViewfinder(
             isOpaque = true
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
               override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                applyCenterCropTransform(this@apply, width, height, previewSize, isFrontCamera)
+                applyCenterCropTransform(this@apply, width, height, latestPreviewSize)
                 onSurfaceAvailable(surface)
               }
 
               override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-                applyCenterCropTransform(this@apply, width, height, previewSize, isFrontCamera)
+                applyCenterCropTransform(this@apply, width, height, latestPreviewSize)
               }
 
               override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -135,13 +137,13 @@ fun CameraViewfinder(
         },
         update = { view ->
           if (view.width > 0 && view.height > 0) {
-            applyCenterCropTransform(view, view.width, view.height, previewSize, isFrontCamera)
+            applyCenterCropTransform(view, view.width, view.height, previewSize)
           }
         },
         modifier = Modifier.fillMaxSize(),
       )
 
-      // Portrait soft peripheral depth vignette
+      // Portrait subtle depth vignette
       if (mode == CameraMode.PORTRAIT) {
         Box(
           modifier = Modifier
@@ -149,17 +151,17 @@ fun CameraViewfinder(
             .background(
               Brush.radialGradient(
                 colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)),
-                radius = 900f,
+                radius = 950f,
               )
             )
         )
       }
 
-      // Rule of Thirds Grid
+      // Rule of Thirds Grid strictly confined inside the clipped viewfinder frame
       if (showGrid) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-          val strokeW = 0.8.dp.toPx()
-          val lineColor = PureWhite.copy(alpha = 0.22f)
+          val strokeW = 0.75.dp.toPx()
+          val lineColor = PureWhite.copy(alpha = 0.24f)
           val thirdW = size.width / 3f
           val thirdH = size.height / 3f
           drawLine(lineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeW)
@@ -172,7 +174,7 @@ fun CameraViewfinder(
       // Turbo C++ Focus Peaking Points Overlay
       if (turboEnabled && turboMetrics.libraryLoaded && turboMetrics.peakingPoints.isNotEmpty()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-          val radius = 2.2.dp.toPx()
+          val radius = 2.dp.toPx()
           for ((px, py) in turboMetrics.peakingPoints) {
             drawCircle(
               color = TurboEmerald.copy(alpha = 0.82f),
@@ -228,13 +230,13 @@ fun CameraViewfinder(
       }
     }
 
-    // Turbo Live Histogram HUD (top-right under top bar)
+    // Turbo Live Histogram HUD
     if (turboEnabled && turboMetrics.libraryLoaded && turboMetrics.histogramBins.isNotEmpty()) {
       Column(
         modifier = Modifier
           .align(Alignment.TopEnd)
           .statusBarsPadding()
-          .padding(top = 68.dp, end = 16.dp)
+          .padding(top = 66.dp, end = 16.dp)
           .clip(RoundedCornerShape(10.dp))
           .background(GlassSurface)
           .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -266,29 +268,36 @@ fun CameraViewfinder(
   }
 }
 
+/**
+ * Exact CENTER_CROP matrix for TextureView in upright portrait orientation.
+ * TextureView stretches the SurfaceTexture to fill (viewWidth x viewHeight) at scale (1,1).
+ * Scaling by (bufferAspect/viewAspect, 1) or (1, viewAspect/bufferAspect) restores 1:1 pixels
+ * while guaranteeing 100% full-bleed edge-to-edge coverage in FULL_SCREEN mode.
+ */
 private fun applyCenterCropTransform(
   view: TextureView,
   viewWidth: Int,
   viewHeight: Int,
   previewSize: android.util.Size,
-  mirror: Boolean,
 ) {
   if (viewWidth <= 0 || viewHeight <= 0 || previewSize.width <= 0 || previewSize.height <= 0) return
   val matrix = Matrix()
   val centerX = viewWidth / 2f
   val centerY = viewHeight / 2f
 
-  // Portrait sensor dimensions are rotated 90 degrees relative to upright display
-  val bufferW = previewSize.height.toFloat()
-  val bufferH = previewSize.width.toFloat()
+  val viewAspect = viewWidth.toFloat() / viewHeight.toFloat()
+  val bufferAspect = previewSize.height.toFloat() / previewSize.width.toFloat()
 
-  val scaleX = bufferW / viewWidth.toFloat()
-  val scaleY = bufferH / viewHeight.toFloat()
-  val maxScale = maxOf(viewWidth / bufferW, viewHeight / bufferH)
+  val sx: Float
+  val sy: Float
+  if (bufferAspect > viewAspect) {
+    sx = bufferAspect / viewAspect
+    sy = 1f
+  } else {
+    sx = 1f
+    sy = viewAspect / bufferAspect
+  }
 
-  val sx = (maxScale * scaleX) / (viewWidth / bufferW)
-  val sy = (maxScale * scaleY) / (viewHeight / bufferH)
-
-  matrix.setScale(if (mirror) -sx else sx, sy, centerX, centerY)
+  matrix.setScale(sx, sy, centerX, centerY)
   view.setTransform(matrix)
 }

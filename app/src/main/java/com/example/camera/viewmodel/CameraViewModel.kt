@@ -133,13 +133,30 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     if (!lens.isFront) {
       lastRearLens = lens
     }
+    val auxBlocked = !_uiState.value.capabilities.auxCamerasVisible &&
+      (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO)
+
     _uiState.update { state ->
       val next108 = if (lens == TucanaLens.MAIN) state.is108MpEnabled else false
+      val targetZoom = if (state.mode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio
       state.copy(
         selectedLens = lens,
-        zoomRatio = if (state.mode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio,
+        zoomRatio = if (auxBlocked) 1.0f else targetZoom,
         is108MpEnabled = next108,
+        statusBanner = if (auxBlocked) {
+          "Capteur ${lens.shortLabel} masqué sur pkg test (utilisez l'APK Aperture)"
+        } else {
+          state.statusBanner
+        },
       )
+    }
+    if (auxBlocked) {
+      viewModelScope.launch {
+        delay(2400L)
+        _uiState.update { s ->
+          if (s.statusBanner?.contains("masqué sur pkg test") == true) s.copy(statusBanner = null) else s
+        }
+      }
     }
     syncEngineConfig()
   }
@@ -159,8 +176,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateZoomRatio(zoom: Float, dragging: Boolean) {
     val state = _uiState.value
     if (state.mode == CameraMode.PRO || state.selectedLens == TucanaLens.SELFIE) return
+    val minZoom = if (state.capabilities.auxCamerasVisible) 0.6f else 1.0f
     val maxZoom = state.capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
-    val clamped = zoom.coerceIn(0.6f, maxZoom)
+    val clamped = zoom.coerceIn(minZoom, maxZoom)
     val matchedLens = when {
       clamped < 0.85f -> TucanaLens.ULTRA_WIDE
       clamped < 1.65f -> TucanaLens.MAIN

@@ -215,16 +215,18 @@ fun CameraScreen(
               selectedLens = uiState.selectedLens,
               zoomRatio = uiState.zoomRatio,
               maxZoom = uiState.capabilities.zoomRange.endInclusive,
+              auxCamerasVisible = uiState.capabilities.auxCamerasVisible,
               isZoomWheelOpen = uiState.isZoomWheelOpen,
               onSelectLens = viewModel::selectLens,
               onZoomChange = viewModel::updateZoomRatio,
               onCloseWheel = { viewModel.setZoomWheelOpen(false) },
-              modifier = Modifier.padding(bottom = 6.dp),
+              modifier = Modifier.padding(bottom = 4.dp),
             )
           }
 
           BottomControlBar(
             activeMode = uiState.mode,
+            aspectRatio = uiState.aspectRatio,
             isRecording = uiState.isRecording,
             isCapturing = uiState.isCapturing,
             lastMediaUri = uiState.lastMediaUri,
