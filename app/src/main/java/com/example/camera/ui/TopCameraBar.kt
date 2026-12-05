@@ -51,7 +51,6 @@ import com.example.ui.theme.LeicaAmber
 import com.example.ui.theme.OpticalGray
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RecordingRed
-import com.example.ui.theme.TurboEmerald
 
 @Composable
 fun TopCameraBar(
@@ -64,7 +63,7 @@ fun TopCameraBar(
   onSettingsClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val topScrimAlpha = if (state.aspectRatio == AspectRatioOption.FULL_SCREEN) 0.48f else 0.72f
+  val topScrimAlpha = if (state.aspectRatio == AspectRatioOption.FULL_SCREEN) 0.45f else 0.70f
 
   Column(
     modifier = modifier
@@ -226,16 +225,11 @@ fun TopCameraBar(
       }
     }
 
-    // Subtle single floating pill for Recording / Status / 108MP Resolution / PRO / Aux Warning
-    val showAuxHint = !state.capabilities.auxCamerasVisible &&
-      state.selectedLens != com.example.camera.model.TucanaLens.MAIN &&
-      state.selectedLens != com.example.camera.model.TucanaLens.SELFIE
     val highResText = if (state.is108MpEnabled) state.capabilities.activeHighResLabel else null
 
     AnimatedVisibility(
       visible = state.isRecording || state.statusBanner != null || highResText != null ||
-        state.mode == CameraMode.PRO || state.mode == CameraMode.PORTRAIT ||
-        (state.turboMetrics.libraryLoaded && state.settings.turboEnabled) || showAuxHint,
+        state.mode == CameraMode.PRO || state.mode == CameraMode.PORTRAIT,
       enter = fadeIn(),
       exit = fadeOut(),
     ) {
@@ -296,10 +290,10 @@ fun TopCameraBar(
           }
         }
         state.mode == CameraMode.PORTRAIT -> {
-          val bokehLabel = if (state.capabilities.activeCameraId == "6") {
-            "Bokeh Dual-Cam (ID 6) • f/${state.portraitFNumber}"
+          val bokehLabel = if (state.hasSemanticPortraitSubject) {
+            "Portrait IA • f/${state.portraitFNumber}"
           } else {
-            "Bokeh Live GPU • f/${state.portraitFNumber}"
+            "Portrait • f/${state.portraitFNumber}"
           }
           Box(
             modifier = Modifier
@@ -321,57 +315,17 @@ fun TopCameraBar(
             state.isRawActiveForCurrentShot -> state.settings.proOutputFormat.label
             else -> "JPEG"
           }
-          Row(
+          Box(
             modifier = Modifier
               .padding(top = 4.dp)
               .clip(RoundedCornerShape(14.dp))
               .background(Color.Black.copy(alpha = 0.52f))
               .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(
-              text = "ID ${state.capabilities.activeCameraId}  •  $rawText",
+              text = rawText,
               style = MaterialTheme.typography.labelSmall,
               color = if (state.isRawActiveForCurrentShot) LeicaAmber else PureWhite,
-            )
-            if (state.turboMetrics.libraryLoaded && state.settings.turboEnabled) {
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = "TURBO",
-                style = MaterialTheme.typography.labelSmall,
-                color = TurboEmerald,
-              )
-            }
-          }
-        }
-        showAuxHint -> {
-          Box(
-            modifier = Modifier
-              .padding(top = 4.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(Color.Black.copy(alpha = 0.52f))
-              .padding(horizontal = 12.dp, vertical = 4.dp),
-          ) {
-            Text(
-              text = "Capteur ID ${state.capabilities.activeCameraId} (Zoom %.1fx • pkg test)"
-                .format(state.zoomRatio),
-              style = MaterialTheme.typography.labelSmall,
-              color = OpticalGray,
-            )
-          }
-        }
-        state.turboMetrics.libraryLoaded && state.settings.turboEnabled -> {
-          Box(
-            modifier = Modifier
-              .padding(top = 4.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(Color.Black.copy(alpha = 0.52f))
-              .padding(horizontal = 10.dp, vertical = 3.dp),
-          ) {
-            Text(
-              text = "TURBO C++",
-              style = MaterialTheme.typography.labelSmall,
-              color = TurboEmerald,
             )
           }
         }

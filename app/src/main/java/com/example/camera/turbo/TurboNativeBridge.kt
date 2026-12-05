@@ -1,25 +1,18 @@
 package com.example.camera.turbo
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import com.example.camera.model.TurboFrameMetrics
 import java.io.File
 import java.nio.ByteBuffer
 
 /**
- * Optional "Turbo Mode" native C++ bridge.
+ * Native arm64-v8a C++ bridge (libtucana_turbo.so).
  *
- * Designed to run with ZERO crash when libtucana_turbo.so is absent (user-mode testing or
- * standard builds) and automatically activate live histogram + focus peaking when the .so is
- * placed alongside the APK in /system/priv-app/Tucam/lib/arm64/ or APK jniLibs.
- *
- * Expected C++ JNI signature for future libtucana_turbo.so:
- *   extern "C" JNIEXPORT jint JNICALL
- *   Java_com_example_camera_turbo_TurboNativeBridge_nativeAnalyzeLuma(
- *       JNIEnv* env, jclass clazz,
- *       jobject yPlaneBuffer, jint width, jint height, jint rowStride,
- *       jintArray outHistogram64, jfloatArray outPeakingPointsXY);
- * Return value: number of valid (x, y) normalized point pairs written into outPeakingPointsXY.
+ * Accelerates live luma peaking, fast O(1) optical bokeh blur, and bilinear
+ * foreground/background compositing for Portrait mode. Falls back safely if
+ * the .so is unavailable (e.g. JVM unit test environments).
  */
 object TurboNativeBridge {
   private const val TAG = "TurboNativeBridge"
@@ -43,18 +36,15 @@ object TurboNativeBridge {
       if (attemptedLoad) return isNativeAvailable
       attemptedLoad = true
 
-      // 1. Standard linker resolution (APK jniLibs or system priv-app lib64 folder)
       try {
         System.loadLibrary(LIB_NAME)
         isNativeAvailable = true
         loadedSourcePath = "System.loadLibrary($LIB_NAME)"
-        Log.i(TAG, "Turbo C++ library loaded via System.loadLibrary")
+        Log.i(TAG, "Native arm64 library loaded via System.loadLibrary")
         return true
       } catch (_: Throwable) {
-        // Expected when .so is not bundled yet
       }
 
-      // 2. Probe side-by-side system directories safely
       val appNativeDir = context.applicationInfo.nativeLibraryDir
       val apkParentDir = runCatching { File(context.applicationInfo.sourceDir).parent }.getOrNull()
       val candidatePaths = buildList {
@@ -64,8 +54,8 @@ object TurboNativeBridge {
           add("$apkParentDir/lib/arm64-v8a/$LIB_FILE")
           add("$apkParentDir/$LIB_FILE")
         }
-        add("/system/priv-app/Tucam/lib/arm64/$LIB_FILE")
         add("/system/system_ext/priv-app/Tucam/lib/arm64/$LIB_FILE")
+        add("/system/priv-app/Tucam/lib/arm64/$LIB_FILE")
         add("/vendor/lib64/$LIB_FILE")
       }.distinct()
 
@@ -76,7 +66,7 @@ object TurboNativeBridge {
             System.load(file.absolutePath)
             isNativeAvailable = true
             loadedSourcePath = file.absolutePath
-            Log.i(TAG, "Turbo C++ library loaded from $path")
+            Log.i(TAG, "Native arm64 library loaded from $path")
             return true
           }
         } catch (t: Throwable) {
@@ -86,7 +76,7 @@ object TurboNativeBridge {
 
       isNativeAvailable = false
       loadedSourcePath = null
-      Log.i(TAG, "Turbo C++ library absent — running in safe standalone mode")
+      Log.i(TAG, "Native arm64 library absent — running with safe Kotlin fallback")
       return false
     }
   }
@@ -103,7 +93,7 @@ object TurboNativeBridge {
 
     return try {
       val histBuffer = IntArray(64)
-      val peakBuffer = FloatArray(600) // Up to 300 (x, y) normalized edge points
+      val peakBuffer = FloatArray(600)
       val pairCount = nativeAnalyzeLuma(yPlane, width, height, rowStride, histBuffer, peakBuffer)
         .coerceIn(0, 300)
 
@@ -122,10 +112,29 @@ object TurboNativeBridge {
         peakingPoints = points,
       )
     } catch (t: Throwable) {
-      Log.w(TAG, "Turbo native call failed safely: ${t.message}")
-      isNativeAvailable = false
+      Log.w(TAG, "Turbo luma analysis failed safely: ${t.message}")
       TurboFrameMetrics(libraryLoaded = false, librarySource = null)
     }
+  }
+
+  fun blurBitmapRgba(bitmap: Bitmap, radius: Int, passes: Int = 3): Boolean {
+    if (!isNativeAvailable) return false
+    return runCatching {
+      nativeBlurBitmapRgba(bitmap, radius.coerceIn(1, 64), passes.coerceIn(1, 3))
+    }.getOrDefault(false)
+  }
+
+  fun compositeBokeh(
+    sharpBitmap: Bitmap,
+    blurBitmap: Bitmap,
+    maskArray: FloatArray,
+    maskWidth: Int,
+    maskHeight: Int,
+  ): Boolean {
+    if (!isNativeAvailable) return false
+    return runCatching {
+      nativeCompositeBokeh(sharpBitmap, blurBitmap, maskArray, maskWidth, maskHeight)
+    }.getOrDefault(false)
   }
 
   @JvmStatic
@@ -137,4 +146,20 @@ object TurboNativeBridge {
     outHistogram: IntArray,
     outPeakingPoints: FloatArray,
   ): Int
+
+  @JvmStatic
+  private external fun nativeBlurBitmapRgba(
+    bitmap: Bitmap,
+    radius: Int,
+    passes: Int,
+  ): Boolean
+
+  @JvmStatic
+  private external fun nativeCompositeBokeh(
+    sharpBitmap: Bitmap,
+    blurBitmap: Bitmap,
+    maskArray: FloatArray,
+    maskWidth: Int,
+    maskHeight: Int,
+  ): Boolean
 }

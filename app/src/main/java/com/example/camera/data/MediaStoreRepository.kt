@@ -6,13 +6,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.RadialGradient
+import android.graphics.Matrix
 import android.graphics.Rect
-import android.graphics.Shader
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.DngCreator
 import android.hardware.camera2.TotalCaptureResult
@@ -22,12 +17,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.renderscript.Allocation
-import android.renderscript.Element
-import android.renderscript.RenderScript
-import android.renderscript.ScriptIntrinsicBlur
 import com.example.camera.model.AspectRatioOption
 import com.example.camera.model.PortraitBokehConfig
+import com.example.camera.portrait.PortraitSegmentationProcessor
+import com.example.camera.turbo.TurboNativeBridge
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -38,12 +31,12 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 class MediaStoreRepository(private val context: Context) {
-  private val fileFormat = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
+  private val dateFmt = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
 
-  fun createTimestampName(prefix: String = "IMG"): String =
-    "${prefix}_${fileFormat.format(Date())}"
+  fun createTimestampName(prefix: String = "IMG"): String = "${prefix}_${dateFmt.format(Date())}"
 
   fun saveJpeg(
     bytes: ByteArray,
@@ -51,22 +44,26 @@ class MediaStoreRepository(private val context: Context) {
     targetAspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
     fullScreenAspect: Float? = null,
     portraitBokeh: PortraitBokehConfig? = null,
+    segmentationProcessor: PortraitSegmentationProcessor? = null,
   ): Uri? {
-    val shouldProcess = targetAspectRatio != AspectRatioOption.RATIO_4_3 || portraitBokeh != null
-    val needsExifCopy = shouldProcess
-    val capturedExif = if (needsExifCopy) readExifSnapshot(bytes) else null
-    val finalBytes = if (shouldProcess) {
+    val needsCrop = targetAspectRatio != AspectRatioOption.RATIO_4_3
+    val needsBokeh = portraitBokeh != null && portraitBokeh.fNumber < 15.5f
+
+    val exifSnapshot = if (needsCrop || needsBokeh) readExifSnapshot(bytes) else null
+    val processed = if (needsCrop || needsBokeh) {
       processJpegBytes(
         bytes = bytes,
         targetAspectRatio = targetAspectRatio,
         fullScreenAspect = fullScreenAspect,
-        portraitBokeh = portraitBokeh,
-        orientation = capturedExif?.orientation ?: ExifInterface.ORIENTATION_NORMAL,
+        portraitBokeh = if (needsBokeh) portraitBokeh else null,
+        orientation = exifSnapshot?.orientation ?: ExifInterface.ORIENTATION_NORMAL,
+        segmentationProcessor = segmentationProcessor,
       )
     } else {
-      bytes
+      ProcessResult(bytes = bytes, normalizedToUpright = false)
     }
 
+    val finalBytes = processed.bytes
     val resolver = context.contentResolver
     val values = ContentValues().apply {
       put(MediaStore.Images.Media.DISPLAY_NAME, "$baseName.jpg")
@@ -79,10 +76,22 @@ class MediaStoreRepository(private val context: Context) {
 
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
     return try {
-      resolver.openOutputStream(uri)?.use { it.write(finalBytes) }
-      if (capturedExif != null && finalBytes !== bytes) {
-        resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-          writeExifSnapshot(pfd.fileDescriptor, capturedExif)
+      resolver.openOutputStream(uri)?.use { stream ->
+        stream.write(finalBytes)
+      } ?: run {
+        resolver.delete(uri, null, null)
+        return null
+      }
+      if (exifSnapshot != null) {
+        runCatching {
+          resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+            val adjusted = if (processed.normalizedToUpright) {
+              exifSnapshot.copy(orientation = ExifInterface.ORIENTATION_NORMAL)
+            } else {
+              exifSnapshot
+            }
+            writeExifSnapshot(pfd.fileDescriptor, adjusted)
+          }
         }
       }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -91,11 +100,16 @@ class MediaStoreRepository(private val context: Context) {
         resolver.update(uri, values, null, null)
       }
       uri
-    } catch (t: Throwable) {
+    } catch (_: Throwable) {
       resolver.delete(uri, null, null)
       null
     }
   }
+
+  private data class ProcessResult(
+    val bytes: ByteArray,
+    val normalizedToUpright: Boolean,
+  )
 
   private data class ExifSnapshot(
     val orientation: Int,
@@ -146,13 +160,14 @@ class MediaStoreRepository(private val context: Context) {
     fullScreenAspect: Float?,
     portraitBokeh: PortraitBokehConfig?,
     orientation: Int,
-  ): ByteArray {
+    segmentationProcessor: PortraitSegmentationProcessor?,
+  ): ProcessResult {
     return runCatching {
       val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
       val rawW = boundsOpts.outWidth
       val rawH = boundsOpts.outHeight
-      if (rawW <= 0 || rawH <= 0) return bytes
+      if (rawW <= 0 || rawH <= 0) return ProcessResult(bytes, false)
 
       val isSwapped = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
         orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
@@ -166,7 +181,6 @@ class MediaStoreRepository(private val context: Context) {
       }
 
       val cropRect = if (desiredUprightAspect != null) {
-        // Compute crop rect in raw buffer coordinates so EXIF orientation remains valid.
         val desiredRawAspect = if (isSwapped) 1f / desiredUprightAspect else desiredUprightAspect
         val currentRawAspect = rawW.toFloat() / rawH.toFloat()
         if (abs(currentRawAspect - desiredRawAspect) < 0.015f) {
@@ -184,133 +198,267 @@ class MediaStoreRepository(private val context: Context) {
         Rect(0, 0, rawW, rawH)
       }
 
-      val decoded: Bitmap = if (cropRect.width() < rawW || cropRect.height() < rawH) {
+      var decoded: Bitmap = if (cropRect.width() < rawW || cropRect.height() < rawH) {
         @Suppress("DEPRECATION")
         val decoder = BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
         try {
           decoder.decodeRegion(cropRect, BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = true
           })
         } finally {
           decoder.recycle()
         }
       } else {
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-      } ?: return bytes
+        BitmapFactory.decodeByteArray(
+          bytes,
+          0,
+          bytes.size,
+          BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = true
+          },
+        )
+      } ?: return ProcessResult(bytes, false)
 
-      val outputBitmap = if (portraitBokeh != null) {
-        applyPortraitDepthBokeh(decoded, portraitBokeh, orientation)
-      } else {
-        decoded
+      var normalizedToUpright = false
+      if (portraitBokeh != null) {
+        val upright = rotateBitmapToUpright(decoded, orientation)
+        if (upright !== decoded) {
+          decoded.recycle()
+          decoded = upright
+        }
+        normalizedToUpright = true
+        decoded = applyIntelligentPortraitBokeh(
+          uprightBitmap = decoded,
+          config = portraitBokeh,
+          segmentationProcessor = segmentationProcessor,
+        )
       }
 
       val out = ByteArrayOutputStream(bytes.size.coerceAtLeast(256_000))
-      outputBitmap.compress(Bitmap.CompressFormat.JPEG, 96, out)
-      if (outputBitmap !== decoded) outputBitmap.recycle()
+      decoded.compress(Bitmap.CompressFormat.JPEG, 96, out)
       decoded.recycle()
-      out.toByteArray()
-    }.getOrElse { bytes }
+      ProcessResult(out.toByteArray(), normalizedToUpright)
+    }.getOrElse { ProcessResult(bytes, false) }
   }
 
-  private fun applyPortraitDepthBokeh(
-    source: Bitmap,
-    config: PortraitBokehConfig,
-    orientation: Int,
-  ): Bitmap {
-    // Map normalized upright center to raw buffer coordinates.
-    val (rawCx, rawCy, rawRx, rawRy) = when (orientation) {
-      ExifInterface.ORIENTATION_ROTATE_90 -> Quad(
-        config.subjectCenterY,
-        1f - config.subjectCenterX,
-        config.subjectRadiusY,
-        config.subjectRadiusX,
-      )
-      ExifInterface.ORIENTATION_ROTATE_270 -> Quad(
-        1f - config.subjectCenterY,
-        config.subjectCenterX,
-        config.subjectRadiusY,
-        config.subjectRadiusX,
-      )
-      ExifInterface.ORIENTATION_ROTATE_180 -> Quad(
-        1f - config.subjectCenterX,
-        1f - config.subjectCenterY,
-        config.subjectRadiusX,
-        config.subjectRadiusY,
-      )
-      else -> Quad(
-        config.subjectCenterX,
-        config.subjectCenterY,
-        config.subjectRadiusX,
-        config.subjectRadiusY,
-      )
+  private fun rotateBitmapToUpright(bitmap: Bitmap, orientation: Int): Bitmap {
+    val matrix = Matrix()
+    when (orientation) {
+      ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+      ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+      ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+      ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+      ExifInterface.ORIENTATION_TRANSPOSE -> {
+        matrix.postRotate(90f)
+        matrix.postScale(-1f, 1f)
+      }
+      ExifInterface.ORIENTATION_TRANSVERSE -> {
+        matrix.postRotate(270f)
+        matrix.postScale(-1f, 1f)
+      }
+      else -> return bitmap
     }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+  }
 
-    val blurStrength = ((4.5f / config.fNumber.coerceIn(1.4f, 16f)) * 18f).coerceIn(0f, 24f)
-    if (blurStrength < 1.5f) return source
+  private fun applyIntelligentPortraitBokeh(
+    uprightBitmap: Bitmap,
+    config: PortraitBokehConfig,
+    segmentationProcessor: PortraitSegmentationProcessor?,
+  ): Bitmap {
+    val strength = (5.2f / config.fNumber.coerceIn(1.4f, 16f)).coerceIn(0.25f, 3.8f)
+    val blurRadiusSmall = (strength * 9.5f).roundToInt().coerceIn(3, 34)
+    if (blurRadiusSmall <= 2) return uprightBitmap
 
     return runCatching {
-      val maxDim = max(source.width, source.height)
-      val dsFactor = max(2, maxDim / 960)
-      val smallW = (source.width / dsFactor).coerceAtLeast(64)
-      val smallH = (source.height / dsFactor).coerceAtLeast(64)
-      val small = Bitmap.createScaledBitmap(source, smallW, smallH, true)
+      val stillMask = segmentationProcessor?.segmentStillBitmap(uprightBitmap)
+      val maskW: Int
+      val maskH: Int
+      val maskFloats: FloatArray
 
-      @Suppress("DEPRECATION")
-      val rs = RenderScript.create(context)
-      try {
-        val allocIn = Allocation.createFromBitmap(rs, small)
-        val allocOut = Allocation.createTyped(rs, allocIn.type)
-        val script = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs))
-        script.setRadius(blurStrength.coerceIn(1f, 25f))
-        script.setInput(allocIn)
-        script.forEach(allocOut)
-        allocOut.copyTo(small)
-        allocIn.destroy()
-        allocOut.destroy()
-        script.destroy()
-      } finally {
-        rs.destroy()
+      if (stillMask != null) {
+        maskW = stillMask.width
+        maskH = stillMask.height
+        maskFloats = stillMask.confidence
+      } else {
+        // Fallback when subject is a non-person object: clean focal-plane depth mask around focus point
+        maskW = 128
+        maskH = 128
+        maskFloats = FloatArray(maskW * maskH)
+        val cx = config.subjectCenterX.coerceIn(0.1f, 0.9f)
+        val cy = config.subjectCenterY.coerceIn(0.1f, 0.9f)
+        val rx = config.subjectRadiusX.coerceIn(0.18f, 0.42f)
+        val ry = config.subjectRadiusY.coerceIn(0.20f, 0.48f)
+        for (y in 0 until maskH) {
+          val v = y.toFloat() / (maskH - 1).toFloat()
+          for (x in 0 until maskW) {
+            val u = x.toFloat() / (maskW - 1).toFloat()
+            val dx = (u - cx) / rx
+            val dy = (v - cy) / ry
+            val d = sqrt(dx * dx + dy * dy)
+            val t = ((d - 0.65f) / 1.05f).coerceIn(0f, 1f)
+            val smooth = t * t * (3f - 2f * t)
+            maskFloats[y * maskW + x] = (1f - smooth).coerceIn(0f, 1f)
+          }
+        }
       }
 
-      val fullBlur = Bitmap.createScaledBitmap(small, source.width, source.height, true)
-      small.recycle()
+      // Build creamy downscaled background blur (1/4 resolution for rich DSLR optical radius & speed)
+      val maxDim = max(uprightBitmap.width, uprightBitmap.height)
+      val dsFactor = max(3, maxDim / 720)
+      val smallW = (uprightBitmap.width / dsFactor).coerceAtLeast(96)
+      val smallH = (uprightBitmap.height / dsFactor).coerceAtLeast(96)
+      val smallBlur = Bitmap.createScaledBitmap(uprightBitmap, smallW, smallH, true)
+        .let { bmp ->
+          if (bmp.config == Bitmap.Config.ARGB_8888 && bmp.isMutable) bmp
+          else bmp.copy(Bitmap.Config.ARGB_8888, true).also { bmp.recycle() }
+        }
 
-      val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-      val canvas = Canvas(result)
-      canvas.drawBitmap(fullBlur, 0f, 0f, null)
+      val nativeBlurred = TurboNativeBridge.blurBitmapRgba(smallBlur, blurRadiusSmall, passes = 3)
+      if (!nativeBlurred) {
+        kotlinBoxBlurInPlace(smallBlur, blurRadiusSmall)
+      }
+
+      val fullBlur = Bitmap.createScaledBitmap(smallBlur, uprightBitmap.width, uprightBitmap.height, true)
+      smallBlur.recycle()
+
+      val mutableSharp = if (uprightBitmap.config == Bitmap.Config.ARGB_8888 && uprightBitmap.isMutable) {
+        uprightBitmap
+      } else {
+        uprightBitmap.copy(Bitmap.Config.ARGB_8888, true).also { uprightBitmap.recycle() }
+      }
+
+      val nativeComposited = TurboNativeBridge.compositeBokeh(
+        sharpBitmap = mutableSharp,
+        blurBitmap = fullBlur,
+        maskArray = maskFloats,
+        maskWidth = maskW,
+        maskHeight = maskH,
+      )
+      if (!nativeComposited) {
+        kotlinCompositeBokeh(mutableSharp, fullBlur, maskFloats, maskW, maskH)
+      }
       fullBlur.recycle()
-
-      // Keep sharp foreground inside subject ellipse and blend smoothly to background blur.
-      val sharpLayer = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-      val sharpCanvas = Canvas(sharpLayer)
-      sharpCanvas.drawBitmap(source, 0f, 0f, null)
-
-      val cx = rawCx * source.width
-      val cy = rawCy * source.height
-      val radius = max(
-        rawRx * source.width * 1.45f,
-        rawRy * source.height * 1.45f,
-      ).coerceAtLeast(min(source.width, source.height) * 0.25f)
-
-      val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        shader = RadialGradient(
-          cx,
-          cy,
-          radius,
-          intArrayOf(0xFFFFFFFF.toInt(), 0xEEFFFFFF.toInt(), 0x00FFFFFF),
-          floatArrayOf(0f, 0.55f, 1f),
-          Shader.TileMode.CLAMP,
-        )
-      }
-      sharpCanvas.drawRect(0f, 0f, source.width.toFloat(), source.height.toFloat(), maskPaint)
-      canvas.drawBitmap(sharpLayer, 0f, 0f, null)
-      sharpLayer.recycle()
-      result
-    }.getOrElse { source }
+      mutableSharp
+    }.getOrElse { uprightBitmap }
   }
 
-  private data class Quad(val cx: Float, val cy: Float, val rx: Float, val ry: Float)
+  private fun kotlinBoxBlurInPlace(bitmap: Bitmap, radius: Int) {
+    val w = bitmap.width
+    val h = bitmap.height
+    val pixels = IntArray(w * h)
+    val tmp = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    val r = radius.coerceIn(2, 24)
+    val div = r * 2 + 1
+
+    repeat(2) {
+      for (y in 0 until h) {
+        val rowOff = y * w
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        for (i in -r..r) {
+          val p = pixels[rowOff + i.coerceIn(0, w - 1)]
+          sumR += (p shr 16) and 0xFF
+          sumG += (p shr 8) and 0xFF
+          sumB += p and 0xFF
+        }
+        for (x in 0 until w) {
+          tmp[rowOff + x] = (0xFF shl 24) or
+            ((sumR / div) shl 16) or
+            ((sumG / div) shl 8) or
+            (sumB / div)
+          val prev = pixels[rowOff + (x - r).coerceIn(0, w - 1)]
+          val next = pixels[rowOff + (x + r + 1).coerceIn(0, w - 1)]
+          sumR += ((next shr 16) and 0xFF) - ((prev shr 16) and 0xFF)
+          sumG += ((next shr 8) and 0xFF) - ((prev shr 8) and 0xFF)
+          sumB += (next and 0xFF) - (prev and 0xFF)
+        }
+      }
+      for (x in 0 until w) {
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        for (i in -r..r) {
+          val p = tmp[i.coerceIn(0, h - 1) * w + x]
+          sumR += (p shr 16) and 0xFF
+          sumG += (p shr 8) and 0xFF
+          sumB += p and 0xFF
+        }
+        for (y in 0 until h) {
+          pixels[y * w + x] = (0xFF shl 24) or
+            ((sumR / div) shl 16) or
+            ((sumG / div) shl 8) or
+            (sumB / div)
+          val prev = tmp[(y - r).coerceIn(0, h - 1) * w + x]
+          val next = tmp[(y + r + 1).coerceIn(0, h - 1) * w + x]
+          sumR += ((next shr 16) and 0xFF) - ((prev shr 16) and 0xFF)
+          sumG += ((next shr 8) and 0xFF) - ((prev shr 8) and 0xFF)
+          sumB += (next and 0xFF) - (prev and 0xFF)
+        }
+      }
+    }
+    bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+  }
+
+  private fun kotlinCompositeBokeh(
+    sharpBitmap: Bitmap,
+    blurBitmap: Bitmap,
+    mask: FloatArray,
+    maskW: Int,
+    maskH: Int,
+  ) {
+    val w = sharpBitmap.width
+    val h = sharpBitmap.height
+    val rowSharp = IntArray(w)
+    val rowBlur = IntArray(w)
+    val invW = 1f / max(1, w - 1).toFloat()
+    val invH = 1f / max(1, h - 1).toFloat()
+
+    for (y in 0 until h) {
+      sharpBitmap.getPixels(rowSharp, 0, w, 0, y, w, 1)
+      blurBitmap.getPixels(rowBlur, 0, w, 0, y, w, 1)
+      val fy = (y * invH * (maskH - 1)).coerceIn(0f, (maskH - 1).toFloat())
+      val y0 = fy.toInt()
+      val y1 = min(y0 + 1, maskH - 1)
+      val ty = fy - y0
+
+      for (x in 0 until w) {
+        val fx = (x * invW * (maskW - 1)).coerceIn(0f, (maskW - 1).toFloat())
+        val x0 = fx.toInt()
+        val x1 = min(x0 + 1, maskW - 1)
+        val tx = fx - x0
+
+        val m00 = mask[y0 * maskW + x0]
+        val m10 = mask[y0 * maskW + x1]
+        val m01 = mask[y1 * maskW + x0]
+        val m11 = mask[y1 * maskW + x1]
+        val conf = (m00 + (m10 - m00) * tx) + ((m01 + (m11 - m01) * tx) - (m00 + (m10 - m00) * tx)) * ty
+        val t = ((conf - 0.24f) / 0.54f).coerceIn(0f, 1f)
+        val fg = t * t * (3f - 2f * t)
+        if (fg >= 0.995f) continue
+
+        val s = rowSharp[x]
+        val b = rowBlur[x]
+        val sr = (s shr 16) and 0xFF
+        val sg = (s shr 8) and 0xFF
+        val sb = s and 0xFF
+        val br = (b shr 16) and 0xFF
+        val bg = (b shr 8) and 0xFF
+        val bb = b and 0xFF
+
+        val outR = (br + (sr - br) * fg).roundToInt().coerceIn(0, 255)
+        val outG = (bg + (sg - bg) * fg).roundToInt().coerceIn(0, 255)
+        val outB = (bb + (sb - bb) * fg).roundToInt().coerceIn(0, 255)
+        rowSharp[x] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+      }
+      sharpBitmap.setPixels(rowSharp, 0, w, 0, y, w, 1)
+    }
+  }
 
   fun saveDng(
     characteristics: CameraCharacteristics,
@@ -333,15 +481,12 @@ class MediaStoreRepository(private val context: Context) {
     return try {
       resolver.openOutputStream(uri)?.use { stream ->
         DngCreator(characteristics, captureResult).use { dngCreator ->
-          val exifOrientation = when ((orientationDegrees % 360 + 360) % 360) {
-            90 -> android.media.ExifInterface.ORIENTATION_ROTATE_90
-            180 -> android.media.ExifInterface.ORIENTATION_ROTATE_180
-            270 -> android.media.ExifInterface.ORIENTATION_ROTATE_270
-            else -> android.media.ExifInterface.ORIENTATION_NORMAL
-          }
-          dngCreator.setOrientation(exifOrientation)
+          dngCreator.setOrientation(toExifOrientation(orientationDegrees))
           dngCreator.writeImage(stream, rawImage)
         }
+      } ?: run {
+        resolver.delete(uri, null, null)
+        return null
       }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         values.clear()
@@ -349,75 +494,99 @@ class MediaStoreRepository(private val context: Context) {
         resolver.update(uri, values, null, null)
       }
       uri
-    } catch (t: Throwable) {
+    } catch (_: Throwable) {
       resolver.delete(uri, null, null)
       null
     }
   }
 
-  fun prepareVideoTarget(): Pair<Uri?, File?> {
-    val name = "${createTimestampName("VID")}.mp4"
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      val values = ContentValues().apply {
-        put(MediaStore.Video.Media.DISPLAY_NAME, name)
-        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+  fun prepareVideoTarget(baseName: String = createTimestampName("VID")): Pair<Uri?, File?> {
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+      put(MediaStore.Video.Media.DISPLAY_NAME, "$baseName.mp4")
+      put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/Camera")
         put(MediaStore.Video.Media.IS_PENDING, 1)
       }
-      val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-      if (uri != null) return uri to null
     }
-    val fallbackFile = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), name)
-    return null to fallbackFile
+    val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+    val fallbackFile = if (uri == null) {
+      File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "$baseName.mp4")
+    } else null
+    return uri to fallbackFile
   }
 
   fun finalizeVideo(uri: Uri?) {
-    if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      val values = ContentValues().apply {
-        put(MediaStore.Video.Media.IS_PENDING, 0)
-      }
-      runCatching { context.contentResolver.update(uri, values, null, null) }
+    if (uri == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val values = ContentValues().apply {
+      put(MediaStore.Video.Media.IS_PENDING, 0)
     }
+    runCatching { context.contentResolver.update(uri, values, null, null) }
   }
 
   fun discardVideo(uri: Uri?, file: File?) {
     if (uri != null) {
       runCatching { context.contentResolver.delete(uri, null, null) }
     }
-    file?.let { runCatching { it.delete() } }
+    if (file != null && file.exists()) {
+      runCatching { file.delete() }
+    }
   }
 
   fun queryLatestOwnMedia(): Pair<Uri, Boolean>? {
-    return runCatching {
-      val projection = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE)
-      val selection =
-        "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?"
-      val args = arrayOf(
-        MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-        MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
-      )
-      val sortOrder = "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
-      context.contentResolver.query(
-        MediaStore.Files.getContentUri("external"),
-        projection,
-        selection,
-        args,
-        sortOrder,
-      )?.use { cursor ->
-        if (cursor.moveToFirst()) {
-          val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID))
-          val type = cursor.getInt(cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE))
-          val isVideo = type == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-          val baseUri = if (isVideo) {
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-          } else {
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-          }
-          ContentUris.withAppendedId(baseUri, id) to isVideo
-        } else {
-          null
+    val resolver = context.contentResolver
+    var latestImg: Pair<Uri, Long>? = null
+    var latestVid: Pair<Uri, Long>? = null
+
+    runCatching {
+      resolver.query(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED),
+        null,
+        null,
+        "${MediaStore.Images.Media.DATE_ADDED} DESC",
+      )?.use { c ->
+        if (c.moveToFirst()) {
+          val id = c.getLong(0)
+          val date = c.getLong(1)
+          latestImg = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id) to date
         }
       }
-    }.getOrNull()
+    }
+
+    runCatching {
+      resolver.query(
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+        arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DATE_ADDED),
+        null,
+        null,
+        "${MediaStore.Video.Media.DATE_ADDED} DESC",
+      )?.use { c ->
+        if (c.moveToFirst()) {
+          val id = c.getLong(0)
+          val date = c.getLong(1)
+          latestVid = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id) to date
+        }
+      }
+    }
+
+    val img = latestImg
+    val vid = latestVid
+    return when {
+      img != null && vid != null -> if (vid.second > img.second) vid.first to true else img.first to false
+      img != null -> img.first to false
+      vid != null -> vid.first to true
+      else -> null
+    }
+  }
+
+  private fun toExifOrientation(degrees: Int): Int {
+    return when ((degrees % 360 + 360) % 360) {
+      90 -> ExifInterface.ORIENTATION_ROTATE_90
+      180 -> ExifInterface.ORIENTATION_ROTATE_180
+      270 -> ExifInterface.ORIENTATION_ROTATE_270
+      else -> ExifInterface.ORIENTATION_NORMAL
+    }
   }
 }

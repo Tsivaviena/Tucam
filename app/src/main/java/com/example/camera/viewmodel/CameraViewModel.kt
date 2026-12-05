@@ -2,13 +2,15 @@ package com.example.camera.viewmodel
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.camera.data.MediaStoreRepository
 import com.example.camera.data.SettingsRepository
+import com.example.camera.engine.CameraCharacteristicsHelper
 import com.example.camera.engine.TucanaCameraEngine
+import com.example.camera.model.AppThemeMode
 import com.example.camera.model.AspectRatioOption
 import com.example.camera.model.CameraMode
 import com.example.camera.model.CameraUiState
@@ -16,9 +18,9 @@ import com.example.camera.model.FlashMode
 import com.example.camera.model.HdrMode
 import com.example.camera.model.ProOutputFormat
 import com.example.camera.model.ProParamType
+import com.example.camera.model.ProParameters
 import com.example.camera.model.TimerOption
 import com.example.camera.model.TucanaLens
-import com.example.camera.model.TurboFrameMetrics
 import com.example.camera.model.VideoQualityOption
 import com.example.camera.turbo.TurboNativeBridge
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     )
   )
   val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
+
+  private val _portraitMaskFlow = MutableStateFlow<Bitmap?>(null)
+  val portraitMaskFlow: StateFlow<Bitmap?> = _portraitMaskFlow.asStateFlow()
 
   private var timerJob: Job? = null
   private var recordingTimerJob: Job? = null
@@ -66,12 +71,30 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     onStatusMessage = { msg ->
       _uiState.update { it.copy(statusBanner = msg) }
     },
-    onTurboMetrics = { metrics ->
-      _uiState.update { it.copy(turboMetrics = metrics) }
+    onPortraitMaskUpdated = { liveMask ->
+      _portraitMaskFlow.value = liveMask?.maskBitmap
+      _uiState.update { state ->
+        val nextCenter = liveMask?.subjectCenter ?: state.detectedFaceCenter
+        val nextRadius = liveMask?.subjectRadius ?: state.detectedFaceRadius
+        val nextSemantic = liveMask?.hasSemanticSubject ?: false
+        if (state.detectedFaceCenter == nextCenter &&
+          state.detectedFaceRadius == nextRadius &&
+          state.hasSemanticPortraitSubject == nextSemantic
+        ) {
+          state
+        } else {
+          state.copy(
+            detectedFaceCenter = nextCenter,
+            detectedFaceRadius = nextRadius,
+            hasSemanticPortraitSubject = nextSemantic,
+          )
+        }
+      }
     },
     onFaceSubjectUpdated = { center, radius ->
       _uiState.update {
-        if (it.detectedFaceCenter == center && it.detectedFaceRadius == radius) it
+        if (it.hasSemanticPortraitSubject) it
+        else if (it.detectedFaceCenter == center && it.detectedFaceRadius == radius) it
         else it.copy(detectedFaceCenter = center, detectedFaceRadius = radius)
       }
     },
@@ -81,15 +104,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   )
 
   init {
-    val turboLoaded = TurboNativeBridge.ensureInitialized(application)
-    _uiState.update {
-      it.copy(
-        turboMetrics = TurboFrameMetrics(
-          libraryLoaded = turboLoaded,
-          librarySource = TurboNativeBridge.loadedSourcePath,
-        )
-      )
-    }
+    TurboNativeBridge.ensureInitialized(application)
 
     viewModelScope.launch(Dispatchers.IO) {
       val latest = mediaRepo.queryLatestOwnMedia()
@@ -115,15 +130,27 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     engine.detachPreviewSurface()
   }
 
+  fun onAppPaused() {
+    engine.onAppPaused()
+  }
+
+  fun onAppResumed() {
+    engine.onAppResumed()
+    syncEngineConfig()
+  }
+
+  fun recoverStreamIfStalled() {
+    engine.recoverStreamIfStalled()
+  }
+
   fun selectMode(mode: CameraMode) {
     if (_uiState.value.isRecording) return
+    if (mode != CameraMode.PORTRAIT) {
+      _portraitMaskFlow.value = null
+    }
     _uiState.update { state ->
       val next108 = if (mode == CameraMode.PHOTO) state.is108MpEnabled else false
-      val nextLens = if (mode == CameraMode.PRO && state.selectedLens == TucanaLens.SELFIE) {
-        TucanaLens.SELFIE
-      } else {
-        state.selectedLens
-      }
+      val nextLens = state.selectedLens
       val nextZoom = if (mode == CameraMode.PRO) 1.0f else nextLens.defaultZoomRatio
       state.copy(
         mode = mode,
@@ -131,6 +158,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         activeProParam = if (mode == CameraMode.PRO) state.activeProParam else null,
         zoomRatio = nextZoom,
         isZoomWheelOpen = false,
+        hasSemanticPortraitSubject = if (mode == CameraMode.PORTRAIT) state.hasSemanticPortraitSubject else false,
       )
     }
     syncEngineConfig()
@@ -143,7 +171,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
     val caps = _uiState.value.capabilities
     val physAvailable = lens.physicalId in caps.availableIds ||
-      (_uiState.value.settings.useLogicalSat && "10" in caps.availableIds &&
+      ("10" in caps.availableIds &&
         (lens == TucanaLens.MAIN || lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X))
     val auxBlocked = !physAvailable && (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO)
 
@@ -207,7 +235,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   fun updateZoomRatio(zoom: Float, dragging: Boolean, openWheel: Boolean = dragging) {
     val state = _uiState.value
     if (state.mode == CameraMode.PRO || state.selectedLens == TucanaLens.SELFIE) return
-    val bounds = com.example.camera.engine.CameraCharacteristicsHelper.computeUiZoomBounds(
+    val bounds = CameraCharacteristicsHelper.computeUiZoomBounds(
       activeCameraId = state.capabilities.activeCameraId,
       capabilities = state.capabilities,
     )
@@ -340,7 +368,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   fun resetAllProParams() {
     _uiState.update {
       it.copy(
-        proParams = com.example.camera.model.ProParameters(),
+        proParams = ProParameters(),
         activeProParam = null,
       )
     }
@@ -443,24 +471,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     _uiState.update { it.copy(isSettingsOpen = open) }
   }
 
+  fun setThemeMode(mode: AppThemeMode) {
+    viewModelScope.launch { settingsRepo.setThemeMode(mode) }
+  }
+
   fun setProOutputFormat(format: ProOutputFormat) {
     viewModelScope.launch { settingsRepo.setProOutputFormat(format) }
   }
 
   fun setVideoQuality(quality: VideoQualityOption) {
     viewModelScope.launch { settingsRepo.setVideoQuality(quality) }
-  }
-
-  fun setShowGrid(enabled: Boolean) {
-    viewModelScope.launch { settingsRepo.setShowGrid(enabled) }
-  }
-
-  fun setTurboEnabled(enabled: Boolean) {
-    viewModelScope.launch { settingsRepo.setTurboEnabled(enabled) }
-  }
-
-  fun setUseLogicalSat(enabled: Boolean) {
-    viewModelScope.launch { settingsRepo.setUseLogicalSat(enabled) }
   }
 
   fun updateDeviceOrientation(deg: Int) {
@@ -488,8 +508,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       proParams = s.proParams,
       proFormat = s.settings.proOutputFormat,
       videoOption = s.settings.videoQuality,
-      enableTurbo = s.settings.turboEnabled,
-      logicalSat = s.settings.useLogicalSat,
     )
   }
 

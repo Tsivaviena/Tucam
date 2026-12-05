@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.camera.ui.CameraScreen
 import com.example.camera.viewmodel.CameraViewModel
 import com.example.ui.theme.TucamTheme
@@ -26,6 +28,8 @@ class MainActivity : ComponentActivity() {
     )
 
     setContent {
+      val uiState by cameraViewModel.uiState.collectAsStateWithLifecycle()
+
       DisposableEffect(Unit) {
         val listener = object : OrientationEventListener(this@MainActivity) {
           override fun onOrientationChanged(orientation: Int) {
@@ -43,7 +47,7 @@ class MainActivity : ComponentActivity() {
         onDispose { listener.disable() }
       }
 
-      TucamTheme {
+      TucamTheme(themeMode = uiState.settings.themeMode) {
         CameraScreen(viewModel = cameraViewModel)
       }
     }

@@ -22,6 +22,7 @@
     <string name="cd_macro">Objectif Macro</string>
     <string name="cd_close">Fermer</string>
     <string name="cd_portrait_bokeh">Ouverture Bokeh Portrait</string>
+    <string name="cd_ev_slider">Correction d\'exposition</string>
 
     <!-- Labels -->
     <string name="label_108mp">108 MP</string>
@@ -50,22 +51,11 @@
     <string name="perm_grant">Autoriser la caméra</string>
     <string name="perm_settings">Ouvrir les paramètres</string>
 
-    <!-- Settings -->
-    <string name="settings_title">Paramètres Tucam</string>
-    <string name="settings_pro_format_title">Format de sortie en mode PRO</string>
-    <string name="settings_pro_format_desc">Les capteurs 2x (ID 2) et 5x (ID 5) basculent automatiquement en JPEG car ils ne supportent pas le RAW.</string>
+    <!-- Settings (Simplified) -->
+    <string name="settings_title">Paramètres</string>
+    <string name="settings_theme_title">Thème de l\'interface</string>
+    <string name="settings_pro_format_title">Sortie d\'images</string>
     <string name="settings_video_title">Qualité vidéo</string>
-    <string name="settings_grid_title">Grille des tiers</string>
-    <string name="settings_sat_title">Routage SAT Logique (MIUI ID 10)</string>
-    <string name="settings_sat_desc">Activé par défaut : transition optique 1x → 2x → 5x → 50x sur Snapcam/Aperture. Désactivez pour verrouiller chaque capteur physiquement (style GCam).</string>
-    <string name="settings_turbo_title">Mode Turbo (C++ JNI)</string>
-    <string name="settings_turbo_desc">Affiche l\'histogramme et le surlignage de netteté si libtucana_turbo.so est chargée.</string>
-    <string name="settings_turbo_loaded">Bibliothèque détectée et active</string>
-    <string name="settings_turbo_missing">Mode autonome (libtucana_turbo.so absente)</string>
-    <string name="settings_hal_info">Informations matérielles Tucana</string>
-    <string name="settings_system_badge_priv">Mode Système / Privilégié</string>
-    <string name="settings_system_badge_user">Mode Utilisateur (Test sûr)</string>
-    <string name="cd_ev_slider">Correction d\'exposition</string>
 
     <!-- Capture Feedback -->
     <string name="capture_saving_108mp">Assemblage 108 MP…</string>

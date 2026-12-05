@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="org.lineageos.aperture">
+        <!-- Déclaration explicite pour l'allowlist system_ext/priv-app sur Android 12 à 16 (LineageOS / AOSP) -->
+    </privapp-permissions>
+</permissions>

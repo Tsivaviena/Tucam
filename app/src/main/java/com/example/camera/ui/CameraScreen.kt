@@ -13,21 +13,21 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -41,6 +41,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,18 +58,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.camera.engine.CameraCharacteristicsHelper
 import com.example.camera.model.CameraMode
 import com.example.camera.model.TucanaLens
+import com.example.camera.viewmodel.CameraViewModel
 import com.example.ui.theme.DeepSlateSurface
 import com.example.ui.theme.LeicaAmber
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.OpticalGray
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SubtleBorder
-import com.example.camera.viewmodel.CameraViewModel
 
 @Composable
 fun CameraScreen(
@@ -76,7 +80,9 @@ fun CameraScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val portraitMask by viewModel.portraitMaskFlow.collectAsStateWithLifecycle()
   val snackbarHostState = remember { SnackbarHostState() }
 
   var hasCameraPermission by remember {
@@ -108,6 +114,20 @@ fun CameraScreen(
       permissionLauncher.launch(
         arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
       )
+    }
+  }
+
+  DisposableEffect(lifecycleOwner, hasCameraPermission) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> if (hasCameraPermission) viewModel.onAppResumed()
+        Lifecycle.Event.ON_PAUSE -> viewModel.onAppPaused()
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
     }
   }
 
@@ -150,21 +170,18 @@ fun CameraScreen(
           uiState.selectedLens != TucanaLens.SELFIE &&
           uiState.selectedLens != TucanaLens.MACRO
 
-        // 1. Live 60fps Camera Viewfinder
+        // 1. Live Camera Viewfinder with Semantic Portrait Bokeh & Frame Watchdog
         CameraViewfinder(
           aspectRatio = uiState.aspectRatio,
           mode = uiState.mode,
           activeCameraId = uiState.capabilities.activeCameraId,
-          showGrid = uiState.settings.showGrid,
-          turboEnabled = uiState.settings.turboEnabled,
-          turboMetrics = uiState.turboMetrics,
           focusPointNormalized = uiState.focusPointNormalized,
           detectedFaceCenter = uiState.detectedFaceCenter,
           detectedFaceRadius = uiState.detectedFaceRadius,
+          portraitMask = portraitMask,
           portraitFNumber = uiState.portraitFNumber,
           exposureSteps = uiState.exposureCompensationSteps,
           aeCompRange = uiState.capabilities.aeCompRange,
-          aeCompStep = uiState.capabilities.aeCompStep,
           previewSize = uiState.capabilities.previewSize,
           isFrontCamera = uiState.selectedLens == TucanaLens.SELFIE,
           zoomRatio = uiState.zoomRatio,
@@ -173,6 +190,7 @@ fun CameraScreen(
           canPinchZoom = canZoom,
           onSurfaceAvailable = { st -> viewModel.attachSurface(st) },
           onSurfaceDestroyed = { viewModel.detachSurface() },
+          onStreamStalled = viewModel::recoverStreamIfStalled,
           onScreenAspectMeasured = viewModel::updateScreenAspect,
           onTapToFocus = { nx, ny -> viewModel.tapToFocus(nx, ny) },
           onExposureChange = { steps, dragging -> viewModel.updateExposureCompensation(steps, dragging) },
@@ -218,7 +236,7 @@ fun CameraScreen(
           modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // 5. Bottom Deck: PRO Sliders + Lens Selector + Mode Carousel + Shutter
+        // 5. Bottom Deck: PRO Sliders + Portrait Aperture + Lens Selector + Mode Carousel + Shutter
         Column(
           modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
           horizontalAlignment = Alignment.CenterHorizontally,
@@ -291,15 +309,13 @@ fun CameraScreen(
           )
         }
 
-        // 6. Settings Modal Sheet (Output format, Video 4K60, Grid, Turbo C++ JNI)
+        // 6. Clean Settings Modal Sheet (Theme + Output Format + Video Quality)
         if (uiState.isSettingsOpen) {
           SettingsSheet(
             state = uiState,
+            onSelectTheme = viewModel::setThemeMode,
             onSelectProFormat = viewModel::setProOutputFormat,
             onSelectVideoQuality = viewModel::setVideoQuality,
-            onToggleGrid = viewModel::setShowGrid,
-            onToggleLogicalSat = viewModel::setUseLogicalSat,
-            onToggleTurbo = viewModel::setTurboEnabled,
             onDismiss = { viewModel.setSettingsOpen(false) },
           )
         }

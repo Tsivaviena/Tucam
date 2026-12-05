@@ -52,6 +52,12 @@ enum class AspectRatioOption(val ratioValue: Float?) {
   FULL_SCREEN(null),
 }
 
+enum class AppThemeMode(val label: String) {
+  LIGHT("Clair"),
+  DARK("Sombre"),
+  SYSTEM("Système"),
+}
+
 enum class ProOutputFormat(val label: String, val description: String) {
   JPEG("JPEG", "Traitement rapide et léger, compatible avec tous les capteurs."),
   RAW_DNG("RAW (DNG)", "Fichier brut 10/12 bits sur capteurs 0.6x, 1x, Macro et Selfie."),
@@ -89,9 +95,9 @@ data class ProParameters(
 data class PortraitBokehConfig(
   val fNumber: Float = 2.0f,
   val subjectCenterX: Float = 0.5f,
-  val subjectCenterY: Float = 0.42f,
-  val subjectRadiusX: Float = 0.24f,
-  val subjectRadiusY: Float = 0.30f,
+  val subjectCenterY: Float = 0.44f,
+  val subjectRadiusX: Float = 0.25f,
+  val subjectRadiusY: Float = 0.32f,
 )
 
 data class SensorCapabilities(
@@ -119,11 +125,9 @@ data class TurboFrameMetrics(
 )
 
 data class AppSettings(
+  val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val proOutputFormat: ProOutputFormat = ProOutputFormat.RAW_AND_JPEG,
   val videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_60,
-  val showGrid: Boolean = true,
-  val turboEnabled: Boolean = true,
-  val useLogicalSat: Boolean = true,
 )
 
 data class CameraUiState(
@@ -139,12 +143,12 @@ data class CameraUiState(
   val portraitFNumber: Float = 2.0f,
   val detectedFaceCenter: Pair<Float, Float>? = null,
   val detectedFaceRadius: Pair<Float, Float>? = null,
+  val hasSemanticPortraitSubject: Boolean = false,
   val exposureCompensationSteps: Int = 0,
   val proParams: ProParameters = ProParameters(),
   val activeProParam: ProParamType? = null,
   val settings: AppSettings = AppSettings(),
   val capabilities: SensorCapabilities = SensorCapabilities(),
-  val turboMetrics: TurboFrameMetrics = TurboFrameMetrics(),
   val isRecording: Boolean = false,
   val recordingElapsedSec: Long = 0L,
   val countdownRemaining: Int = 0,

@@ -1,0 +1,5 @@
+# À ajouter dans vendor/build.prop (ou system_ext/etc/build.prop) de votre ROM unpackée
+# Expose tous les capteurs physiques du Xiaomi Mi Note 10 (tucana) :
+# 0 (108MP), 1 (Selfie), 2 (2x), 3 (0.6x), 4 (Macro), 5 (5x), 6 (Bokeh), 10 (SAT)
+vendor.camera.aux.packagelist=org.lineageos.aperture,org.codeaurora.snapcam,com.aistudio.tucam.xqmzkt
+persist.vendor.camera.privapp.list=org.lineageos.aperture,org.codeaurora.snapcam,com.aistudio.tucam.xqmzkt

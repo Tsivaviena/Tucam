@@ -63,9 +63,9 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun logicalSatIsEnabledByDefaultAndPortraitBokehHasValidBounds() {
+  fun systemThemeIsDefaultAndPortraitBokehHasValidBounds() {
     val settings = com.example.camera.model.AppSettings()
-    assertTrue(settings.useLogicalSat)
+    assertEquals(com.example.camera.model.AppThemeMode.SYSTEM, settings.themeMode)
 
     val bokeh = com.example.camera.model.PortraitBokehConfig()
     assertEquals(2.0f, bokeh.fNumber, 0.001f)
