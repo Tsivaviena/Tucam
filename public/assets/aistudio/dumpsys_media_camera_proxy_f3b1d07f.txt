@@ -1,0 +1,6 @@
+DEBUG logging: false
+Raw service: android.hardware.ICameraService$Stub$Proxy@ddb954e
+Device state: NORMAL
+Last reported device state: NORMAL
+Last user: 0
+Enabled camera users: {0}

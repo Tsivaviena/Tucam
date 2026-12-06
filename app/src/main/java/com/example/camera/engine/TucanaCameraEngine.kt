@@ -58,8 +58,11 @@ class TucanaCameraEngine(
 ) {
   companion object {
     private const val TAG = "TucanaCameraEngine"
-    private const val CLOSE_WATCHDOG_MS = 900L
+    // tucana sensors 0..11 all declare Resource cost = 98 (98+98 > 100), so CameraService rejects
+    // any openCamera before HAL onClosed() finishes. Use a generous 3.5s safety valve only.
+    private const val CLOSE_WATCHDOG_MS = 3500L
     private const val MAX_RECOVERY_ATTEMPTS = 4
+    private const val OPMODE_QCFA = 0x8009
     private val IDENTITY_COLOR_MATRIX = ColorSpaceTransform(
       arrayOf(
         Rational(1, 1), Rational(0, 1), Rational(0, 1),
@@ -120,7 +123,7 @@ class TucanaCameraEngine(
   private var exposureCompSteps: Int = 0
   private var currentProParams: ProParameters = ProParameters()
   private var proOutputFormat: ProOutputFormat = ProOutputFormat.RAW_AND_JPEG
-  private var videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_60
+  private var videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_30
   private var deviceOrientationDeg: Int = 0
 
   private var rawFallbackDisabled: Boolean = false
@@ -158,7 +161,7 @@ class TucanaCameraEngine(
       sessionGeneration.incrementAndGet()
       pendingOpenCameraId = null
       cancelTimersLocked()
-      closeSessionAndDeviceLocked(waitForOnClosed = false)
+      closeSessionAndDeviceLocked(waitForOnClosed = true)
       runCatching { previewSurface?.release() }
       previewSurface = null
       configuredPreviewSize = null
@@ -173,7 +176,7 @@ class TucanaCameraEngine(
       sessionGeneration.incrementAndGet()
       pendingOpenCameraId = null
       cancelTimersLocked()
-      closeSessionAndDeviceLocked(waitForOnClosed = false)
+      closeSessionAndDeviceLocked(waitForOnClosed = true)
     }
   }
 
@@ -192,8 +195,9 @@ class TucanaCameraEngine(
     cameraHandler.post {
       if (isClosing.get() || isAppPaused || mediaRecorder != null) return@post
       if (previewSurfaceTexture == null) return@post
+      if (closingCameraDevice != null || pendingOpenCameraId != null) return@post
       if (cameraDevice == null || captureSession == null || previewSurface?.isValid != true) {
-        Log.w(TAG, "Stream watchdog detected inactive/stalled pipeline; recovering camera")
+        Log.w(TAG, "Stream watchdog detected inactive pipeline; cleanly reopening sensor")
         runCatching { previewSurface?.release() }
         previewSurface = null
         reopenCameraLocked()
@@ -210,6 +214,7 @@ class TucanaCameraEngine(
     lens: TucanaLens,
     zoomRatio: Float,
     isZoomDragging: Boolean,
+    preferLogicalSat: Boolean,
     flashMode: FlashMode,
     hdrMode: HdrMode,
     aspectRatio: AspectRatioOption,
@@ -224,11 +229,21 @@ class TucanaCameraEngine(
     cameraHandler.post {
       if (isClosing.get()) return@post
 
+      // Route lens buttons directly to physical sensors (0, 1, 2, 3, 4, 5).
+      // Use SAT (ID 10) ONLY when smooth hybrid zoom is active in PHOTO/VIDEO.
+      val useSat = preferLogicalSat &&
+        (mode == CameraMode.PHOTO || mode == CameraMode.VIDEO) &&
+        !enable108Mp &&
+        lens != TucanaLens.ULTRA_WIDE &&
+        lens != TucanaLens.MACRO &&
+        lens != TucanaLens.SELFIE
+
       val resolvedId = CameraCharacteristicsHelper.resolveTargetCameraId(
         cameraManager = cameraManager,
         mode = mode,
         lens = lens,
-        useLogicalSat = true,
+        useLogicalSat = useSat,
+        enable108Mp = enable108Mp,
       )
       val activeOrPendingId = pendingOpenCameraId ?: currentCameraId
       val cameraIdChanged = resolvedId != null && resolvedId != activeOrPendingId
@@ -281,7 +296,7 @@ class TucanaCameraEngine(
       if (cameraIdChanged || (cameraDevice == null && closingCameraDevice == null && pendingOpenCameraId == null)) {
         reopenCameraLocked(resolvedId)
       } else if (pendingOpenCameraId != null || closingCameraDevice != null) {
-        // Sensor transition in progress; onOpened/onClosed will apply the latest parameters.
+        // Transition in progress; onClosed/onOpened will apply latest state cleanly.
       } else if (needsSessionRebuild) {
         createCaptureSessionLocked()
       } else if (needsRepeatingUpdate) {
@@ -361,7 +376,12 @@ class TucanaCameraEngine(
       pendingCaptureResult = null
       runCatching { pendingRawImage?.close() }
       pendingRawImage = null
-      pendingRawName = mediaRepo.createTimestampName(if (is108Mp) "IMG_108MP" else "IMG")
+      val prefix = when {
+        is108Mp && activeJpegWidth >= 12000 -> "IMG_108MP"
+        is108Mp && activeJpegWidth >= 6000 -> "IMG_27MP"
+        else -> "IMG"
+      }
+      pendingRawName = mediaRepo.createTimestampName(prefix)
 
       runCatching {
         val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
@@ -380,6 +400,8 @@ class TucanaCameraEngine(
           XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.REMOSAIC_ENABLED, 1)
           XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.MFNR_ENABLED, 0)
         } else {
+          XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.QUADCFA_ENABLED, 0)
+          XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.REMOSAIC_ENABLED, 0)
           val mfnr: Byte = if (currentMode != CameraMode.PRO) 1 else 0
           XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.MFNR_ENABLED, mfnr)
         }
@@ -441,7 +463,11 @@ class TucanaCameraEngine(
         return@post
       }
 
-      val (videoSize, fpsRange) = CameraCharacteristicsHelper.chooseVideoConfig(chars, videoQuality)
+      val (videoSize, safeAeFpsRange) = CameraCharacteristicsHelper.chooseVideoConfig(chars, videoQuality)
+      val hfr60Capable = videoQuality.targetFps >= 60 &&
+        CameraCharacteristicsHelper.supportsHfr60ForSize(chars, videoSize)
+      val encoderFps = if (hfr60Capable) 60 else safeAeFpsRange.upper.coerceAtLeast(30)
+
       val (targetUri, targetFile) = mediaRepo.prepareVideoTarget()
       pendingVideoUri = targetUri
       pendingVideoFile = targetFile
@@ -468,8 +494,13 @@ class TucanaCameraEngine(
           recorder.setOutputFile(targetFile.absolutePath)
         }
 
-        recorder.setVideoEncodingBitRate(if (videoSize.width >= 3840) 45_000_000 else 18_000_000)
-        recorder.setVideoFrameRate(fpsRange.upper.coerceAtLeast(30))
+        val bitrate = when {
+          videoSize.width >= 3840 -> 45_000_000
+          encoderFps >= 60 -> 28_000_000
+          else -> 18_000_000
+        }
+        recorder.setVideoEncodingBitRate(bitrate)
+        recorder.setVideoFrameRate(encoderFps)
         recorder.setVideoSize(videoSize.width, videoSize.height)
         recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
         if (hasAudioPermission) {
@@ -500,7 +531,10 @@ class TucanaCameraEngine(
               val req = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
               req.addTarget(surface)
               req.addTarget(recordSurface)
-              req.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+              req.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, safeAeFpsRange)
+              if (hfr60Capable) {
+                XiaomiVendorTags.setByte(req, chars, XiaomiVendorTags.HFR_PREVIEW, 1)
+              }
               applyCommonParams(req, chars, isStillCapture = false)
               session.setRepeatingRequest(req.build(), null, cameraHandler)
               recorder.start()
@@ -592,12 +626,18 @@ class TucanaCameraEngine(
 
   private fun reopenCameraLocked(overrideCameraId: String? = null) {
     if (isClosing.get() || isAppPaused) return
+    val useSat = (currentMode == CameraMode.PHOTO || currentMode == CameraMode.VIDEO) &&
+      !is108Mp &&
+      ((currentCameraId == "10" && currentLens != TucanaLens.ULTRA_WIDE && currentLens != TucanaLens.MACRO && currentLens != TucanaLens.SELFIE && currentZoomRatio >= 1.0f) ||
+        (currentLens == TucanaLens.MAIN && currentZoomRatio > 1.65f))
+
     val targetId = overrideCameraId
       ?: CameraCharacteristicsHelper.resolveTargetCameraId(
         cameraManager = cameraManager,
         mode = currentMode,
         lens = currentLens,
-        useLogicalSat = true,
+        useLogicalSat = useSat,
+        enable108Mp = is108Mp,
       )
       ?: run {
         onError("Aucune caméra détectée sur cet appareil.")
@@ -680,31 +720,33 @@ class TucanaCameraEngine(
               openGen == openGeneration.get() && mainRecoveryAttempts < MAX_RECOVERY_ATTEMPTS
             ) {
               mainRecoveryAttempts += 1
-              Log.w(TAG, "Camera $targetId disconnected; scheduling auto-recovery #$mainRecoveryAttempts")
-              scheduleDelayedRecoveryLocked(targetId, 400L)
+              Log.w(TAG, "Camera $targetId disconnected; scheduling clean recovery #$mainRecoveryAttempts")
+              scheduleDelayedRecoveryLocked(targetId, 450L)
             }
           }
 
           override fun onError(camera: CameraDevice, error: Int) {
-            val wasOpening = (cameraDevice == null)
             if (cameraDevice === camera) cameraDevice = null
-            if (!wasOpening) {
-              closingCameraDevice = camera
-            } else if (closingCameraDevice === camera) {
-              closingCameraDevice = null
-            }
+            closingCameraDevice = camera
             runCatching { camera.close() }
             if (openGen != openGeneration.get() || isClosing.get() || isAppPaused) return
 
-            if (targetId != "0" && targetId != "1" && error != CameraDevice.StateCallback.ERROR_CAMERA_IN_USE) {
+            val isTransientResourceError = error == CameraDevice.StateCallback.ERROR_CAMERA_IN_USE ||
+              error == CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE ||
+              error == CameraDevice.StateCallback.ERROR_CAMERA_DEVICE
+
+            if (targetId != "0" && targetId != "1" && !isTransientResourceError) {
               CameraCharacteristicsHelper.markCameraBlocked(targetId)
               onStatusMessage("Capteur $targetId indisponible → Principal (ID 0)")
-              scheduleDelayedRecoveryLocked("0", 350L)
+              scheduleDelayedRecoveryLocked("0", 450L)
             } else if (mainRecoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
               mainRecoveryAttempts += 1
-              val delayMs = (250L * mainRecoveryAttempts).coerceAtMost(1200L)
+              val delayMs = (350L * mainRecoveryAttempts).coerceAtMost(1500L)
               Log.w(TAG, "Recovering camera $targetId from error=$error (attempt $mainRecoveryAttempts)")
               scheduleDelayedRecoveryLocked(targetId, delayMs)
+            } else if (targetId != "0" && targetId != "1") {
+              onStatusMessage("Repli vers capteur principal (ID 0)")
+              scheduleDelayedRecoveryLocked("0", 450L)
             } else {
               onError("Erreur Camera2 ($error) sur le capteur $targetId")
             }
@@ -728,9 +770,6 @@ class TucanaCameraEngine(
     val expectedGen = openGeneration.get()
     val r = Runnable {
       if (isClosing.get() || isAppPaused || expectedGen != openGeneration.get()) return@Runnable
-      if (closingCameraDevice != null) {
-        closingCameraDevice = null
-      }
       reopenCameraLocked(targetId)
     }
     recoveryRunnable = r
@@ -742,7 +781,7 @@ class TucanaCameraEngine(
     val r = Runnable {
       if (isClosing.get() || isAppPaused || expectedGen != openGeneration.get()) return@Runnable
       if (closingCameraDevice != null) {
-        Log.w(TAG, "Close watchdog triggered; forcing next camera open")
+        Log.w(TAG, "Emergency close watchdog (3.5s) expired; clearing stale close handle")
         closingCameraDevice = null
       }
       openPendingCameraLocked()
@@ -785,6 +824,13 @@ class TucanaCameraEngine(
     val chars = currentCharacteristics ?: return
     val activeId = currentCameraId ?: "0"
 
+    // Avoid requesting 108MP 12032x9024 unless standard map exposes it OR we explicitly try QCFA opMode once
+    if (is108Mp && highRes108Tier == 0 && !CameraCharacteristicsHelper.isStandardMap108MpSupported(chars) &&
+      !CameraCharacteristicsHelper.hasQcfa108Mp(chars)
+    ) {
+      highRes108Tier = 1
+    }
+
     val sGen = sessionGeneration.incrementAndGet()
     closeSessionOnlyLocked()
     releaseReadersLocked()
@@ -810,6 +856,7 @@ class TucanaCameraEngine(
     val isQcfa108 = is108Mp && jpegSize.width >= 12000
     val maxImages = if (is108Mp) 1 else 2
     val jReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, maxImages)
+    val activeW = jpegSize.width
     jReader.setOnImageAvailableListener({ reader ->
       val jpegBytes: ByteArray? = runCatching {
         val img = reader.acquireLatestImage() ?: return@runCatching null
@@ -821,10 +868,14 @@ class TucanaCameraEngine(
 
       if (jpegBytes == null) return@setOnImageAvailableListener
 
-      // Snapshot state on camera thread, then execute heavy crop + ML Kit + bokeh off-thread
       val ratioSnap = currentRatio
       val screenAspectSnap = fullScreenAspect
-      val baseNameSnap = mediaRepo.createTimestampName(if (is108Mp) "IMG_108MP" else "IMG")
+      val prefix = when {
+        is108Mp && activeW >= 12000 -> "IMG_108MP"
+        is108Mp && activeW >= 6000 -> "IMG_27MP"
+        else -> "IMG"
+      }
+      val baseNameSnap = mediaRepo.createTimestampName(prefix)
       val bokehCfg = if (currentMode == CameraMode.PORTRAIT) {
         PortraitBokehConfig(
           fNumber = portraitFNumber,
@@ -864,7 +915,7 @@ class TucanaCameraEngine(
 
     val targets = mutableListOf(pSurface, jReader.surface)
 
-    val useRaw = !isQcfa108 && shouldUseRawOnCurrentSession(chars)
+    val useRaw = !is108Mp && shouldUseRawOnCurrentSession(chars)
     if (useRaw) {
       val rawSize = CameraCharacteristicsHelper.chooseRawSize(chars)
       if (rawSize != null) {
@@ -882,8 +933,8 @@ class TucanaCameraEngine(
       }
     }
 
-    // Dedicated lightweight YUV stream ONLY in Portrait mode for 100% offline ML Kit subject segmentation.
-    if (!useRaw && !isQcfa108 && currentMode == CameraMode.PORTRAIT) {
+    // Dedicated lightweight 320x240 YUV stream in Portrait mode for 100% offline ML Kit segmentation.
+    if (!useRaw && !is108Mp && currentMode == CameraMode.PORTRAIT) {
       val sensorOrient = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
       val isFront = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
       val aReader = ImageReader.newInstance(320, 240, ImageFormat.YUV_420_888, 2)
@@ -892,7 +943,7 @@ class TucanaCameraEngine(
           val img = reader.acquireLatestImage() ?: return@runCatching
           img.use {
             val now = System.currentTimeMillis()
-            if (now - lastPortraitFrameMs < 75L) return@use
+            if (now - lastPortraitFrameMs < 65L) return@use
             lastPortraitFrameMs = now
             portraitProcessor.processLiveImage(
               image = it,
@@ -950,6 +1001,13 @@ class TucanaCameraEngine(
       }
     }
 
+    val createdCustomQcfa = if (isQcfa108 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      tryCreateCustomQcfaSession(device, targets, callback)
+    } else {
+      false
+    }
+    if (createdCustomQcfa) return
+
     runCatching {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val configs = targets.map { OutputConfiguration(it) }
@@ -968,6 +1026,32 @@ class TucanaCameraEngine(
       Log.w(TAG, "createCaptureSession synchronous failure: ${err.message}")
       handleSessionFailure()
     }
+  }
+
+  /**
+   * Attempts Qualcomm/Xiaomi QCFA 108 MP operating mode (0x8009) via safe reflection on
+   * CameraDevice.createCustomCaptureSession when available in system/OEM frameworks.
+   * Returns false cleanly on standard AOSP so createCaptureSessionLocked cascades immediately to 27 MP HD.
+   */
+  @Suppress("DiscouragedPrivateApi")
+  private fun tryCreateCustomQcfaSession(
+    device: CameraDevice,
+    targets: List<Surface>,
+    callback: CameraCaptureSession.StateCallback,
+  ): Boolean {
+    return runCatching {
+      val configs = targets.map { OutputConfiguration(it) }
+      val method = CameraDevice::class.java.getMethod(
+        "createCustomCaptureSession",
+        android.hardware.camera2.params.InputConfiguration::class.java,
+        List::class.java,
+        Int::class.javaPrimitiveType,
+        CameraCaptureSession.StateCallback::class.java,
+        Handler::class.java,
+      )
+      method.invoke(device, null, configs, OPMODE_QCFA, callback, cameraHandler)
+      true
+    }.getOrDefault(false)
   }
 
   private fun scheduleRepeatingPreviewLocked() {
@@ -1092,8 +1176,7 @@ class TucanaCameraEngine(
       applyCropRegionZoom(builder, chars, effectiveZoom)
     }
 
-    // Critical for tucana 5x stability: MFNR and SuperResolution belong ONLY on still captures!
-    // Enabling them on repeating TEMPLATE_PREVIEW frames stalls CamX ISP pipeline at >=5x.
+    // MFNR & SuperResolution run strictly on still capture frames to prevent CamX 5x preview stalls.
     if (isStillCapture) {
       XiaomiVendorTags.setByte(
         builder,
@@ -1172,7 +1255,9 @@ class TucanaCameraEngine(
       XiaomiVendorTags.MACRO_MODE_ENABLED,
       if (currentLens == TucanaLens.MACRO) 1 else 0,
     )
-    when (currentHdr) {
+    // Macro is mutex with HDR per HAL tag `com.xiaomi.camera.supportedfeatures.isMacroMutexWithHdr = 1`
+    val effectiveHdr = if (currentLens == TucanaLens.MACRO) HdrMode.OFF else currentHdr
+    when (effectiveHdr) {
       HdrMode.AUTO -> {
         XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_ENABLED, 1)
         XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_CHECKER_ENABLED, 1)
@@ -1340,7 +1425,7 @@ class TucanaCameraEngine(
     mediaRecorder = null
     runCatching { pendingVideoPfd?.close() }
     pendingVideoPfd = null
-    captureSession = null
+    closeSessionOnlyLocked()
     val dev = cameraDevice
     cameraDevice = null
     if (dev != null) {

@@ -30,8 +30,11 @@ class SettingsRepository(private val context: Context) {
       ?.let { runCatching { ProOutputFormat.valueOf(it) }.getOrNull() }
       ?: ProOutputFormat.RAW_AND_JPEG
     val video = prefs[Keys.VIDEO_QUALITY]
-      ?.let { runCatching { VideoQualityOption.valueOf(it) }.getOrNull() }
-      ?: VideoQualityOption.UHD_4K_60
+      ?.let { raw ->
+        if (raw == "UHD_4K_60") VideoQualityOption.UHD_4K_30
+        else runCatching { VideoQualityOption.valueOf(raw) }.getOrNull()
+      }
+      ?: VideoQualityOption.UHD_4K_30
     AppSettings(
       themeMode = theme,
       proOutputFormat = format,

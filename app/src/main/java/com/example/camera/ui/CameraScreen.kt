@@ -174,7 +174,7 @@ fun CameraScreen(
         CameraViewfinder(
           aspectRatio = uiState.aspectRatio,
           mode = uiState.mode,
-          activeCameraId = uiState.capabilities.activeCameraId,
+          isBusy = uiState.isCapturing || uiState.isRecording || uiState.isSettingsOpen,
           focusPointNormalized = uiState.focusPointNormalized,
           detectedFaceCenter = uiState.detectedFaceCenter,
           detectedFaceRadius = uiState.detectedFaceRadius,

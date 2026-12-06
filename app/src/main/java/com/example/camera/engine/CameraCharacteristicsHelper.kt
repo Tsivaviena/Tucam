@@ -48,11 +48,22 @@ object CameraCharacteristicsHelper {
       .distinct()
   }
 
+  /**
+   * Calibrated directly against tucana HAL dumpsys:
+   * - Direct physical routing for lens buttons:
+   *   0.6x -> ID 3 (IMX350), 1x -> ID 0 (S5KHMX), 2x -> ID 2 (S5K2L7),
+   *   5x -> ID 5 (OV08A10), Macro -> ID 4 (OV02A10), Selfie -> ID 1 (S5KGD1).
+   * - 108 MP, PRO, and NIGHT force physical ID 0 (or selected physical lens) for zero multi-cam overhead.
+   * - Continuous SAT 1x..50x (ID 10) is used ONLY when requested via useLogicalSat = true
+   *   (e.g. smooth hybrid zoom wheel in PHOTO/VIDEO).
+   * - Portrait back bokeh uses logical ID 6 (role 60) when available, else physical lens.
+   */
   fun resolveTargetCameraId(
     cameraManager: CameraManager,
     mode: CameraMode,
     lens: TucanaLens,
-    useLogicalSat: Boolean = true,
+    useLogicalSat: Boolean = false,
+    enable108Mp: Boolean = false,
   ): String? {
     val available = discoverReachableIds(cameraManager)
     if (available.isEmpty()) return null
@@ -70,35 +81,27 @@ object CameraCharacteristicsHelper {
 
     if (lens == TucanaLens.ULTRA_WIDE) {
       if ("3" in available) return "3"
-      if (useLogicalSat && "10" in available && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val zoomRange = runCatching {
-          cameraManager.getCameraCharacteristics("10").get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-        }.getOrNull()
-        if (zoomRange != null && zoomRange.lower <= 0.7f) return "10"
-      }
+      return findMainBackFallback(cameraManager, available)
+    }
+
+    if (enable108Mp) {
       return findMainBackFallback(cameraManager, available)
     }
 
     if (mode == CameraMode.PORTRAIT) {
-      // Dedicated Xiaomi Back Bokeh dual/multi-cam logical device (role 60)
-      if ("6" in available && (lens == TucanaLens.MAIN || lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X)) {
+      if ("6" in available && (lens == TucanaLens.MAIN || lens == TucanaLens.TELE_2X)) {
         return "6"
       }
-      if (useLogicalSat && "10" in available) return "10"
       if (lens.physicalId in available) return lens.physicalId
       return findMainBackFallback(cameraManager, available)
     }
 
-    if (mode == CameraMode.PRO || !useLogicalSat) {
-      // GCam-style deterministic direct physical lens routing
-      if (lens.physicalId in available) return lens.physicalId
-      if (useLogicalSat && "10" in available) return "10"
-      return findMainBackFallback(cameraManager, available)
+    if (useLogicalSat && (mode == CameraMode.PHOTO || mode == CameraMode.VIDEO) && "10" in available) {
+      return "10"
     }
 
-    // MIUI SAT logical camera (ID 10) for smooth 1x -> 2x -> 5x -> 50x zoom
-    if ("10" in available) return "10"
     if (lens.physicalId in available) return lens.physicalId
+    if ((mode == CameraMode.PHOTO || mode == CameraMode.VIDEO) && "10" in available) return "10"
     return findMainBackFallback(cameraManager, available)
   }
 
@@ -126,7 +129,8 @@ object CameraCharacteristicsHelper {
         0.6f..maxZ
       }
       else -> {
-        val maxZ = capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
+        val hasSatOrTele = "10" in capabilities.availableIds || "5" in capabilities.availableIds
+        val maxZ = if (activeCameraId == "0" && hasSatOrTele) 50f else capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
         1.0f..maxZ
       }
     }
@@ -178,6 +182,13 @@ object CameraCharacteristicsHelper {
     }.getOrDefault(false)
   }
 
+  fun isStandardMap108MpSupported(characteristics: CameraCharacteristics): Boolean {
+    val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return false
+    val std = map.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+    val hi = map.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+    return (std + hi).any { it.width >= 12000 && it.height >= 9000 }
+  }
+
   fun readCapabilities(
     cameraManager: CameraManager,
     activeCameraId: String,
@@ -205,7 +216,7 @@ object CameraCharacteristicsHelper {
     }
 
     val aeRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
-      ?: Range(-12, 12)
+      ?: Range(-24, 24)
     val aeStep = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
       ?.toFloat() ?: (1f / 6f)
 
@@ -297,17 +308,16 @@ object CameraCharacteristicsHelper {
         if (hasQcfa108) return Size(12032, 9024)
       }
       if (highResTier <= 1) {
-        // Tier 1: High-resolution Tetracell array from getHighResolutionOutputSizes (e.g. 6016x4512 = 27.1 MP)
+        // Tier 1: Full 27.1 MP S5KHMX Tetracell array (6016x4512) present in standard map on ID 0
         val nonQcfaPool = combined.filterNot { it.width >= 12000 }
         val fourThreeHi = nonQcfaPool.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
         (fourThreeHi.maxByOrNull { it.width.toLong() * it.height.toLong() }
           ?: nonQcfaPool.maxByOrNull { it.width.toLong() * it.height.toLong() })?.let { return it }
       }
-      // Tier 2+: Standard largest JPEG output (e.g. 4032x3024)
       val stdFourThree = standardSizes.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
       return stdFourThree.maxByOrNull { it.width.toLong() * it.height.toLong() }
         ?: standardSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
-        ?: Size(4032, 3024)
+        ?: Size(6016, 4512)
     }
 
     if (standardSizes.isEmpty() && combined.isEmpty()) return Size(4000, 3000)
@@ -341,6 +351,36 @@ object CameraCharacteristicsHelper {
     return sizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
   }
 
+  /**
+   * Calibrated against tucana HAL `CustomHFRFpsTable` & `aeAvailableTargetFpsRanges`:
+   * - Sensor 0 AE ranges max out at [30, 30] in standard Camera2; 60 fps is supported via
+   *   `CustomHFRFpsTable` up to 3008x1692 (including 1920x1080) and CONSTRAINED_HIGH_SPEED on ID 3.
+   * - Requesting 4K 60fps on Sensor 0 is invalid on CamX; VideoQualityOption is strictly capped
+   *   at 4K 30 fps and 1080p 60 fps, with automatic safe FPS fallback if a secondary lens only supports 30 fps.
+   */
+  @Suppress("UNCHECKED_CAST")
+  fun supportsHfr60ForSize(characteristics: CameraCharacteristics, size: Size): Boolean {
+    val fpsRanges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+      ?.toList().orEmpty()
+    if (fpsRanges.any { it.upper >= 60 }) return true
+
+    return runCatching {
+      val hfrKey = characteristics.keys.firstOrNull {
+        it.name == "org.quic.camera2.customhfrfps.info.CustomHFRFpsTable"
+      } as? CameraCharacteristics.Key<IntArray> ?: return@runCatching false
+      val table = characteristics.get(hfrKey) ?: return@runCatching false
+      var i = 0
+      while (i + 2 < table.size) {
+        val w = table[i]
+        val h = table[i + 1]
+        val fps = table[i + 2]
+        if (w == size.width && h == size.height && fps >= 60) return@runCatching true
+        i += 3
+      }
+      false
+    }.getOrDefault(false)
+  }
+
   fun chooseVideoConfig(
     characteristics: CameraCharacteristics,
     requested: VideoQualityOption,
@@ -348,18 +388,26 @@ object CameraCharacteristicsHelper {
     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
     val videoSizes = map?.getOutputSizes(MediaRecorder::class.java)?.toList().orEmpty()
     val size = videoSizes
-      .filter { it.width <= requested.width && it.height <= requested.height }
-      .maxByOrNull { it.width.toLong() * it.height.toLong() }
+      .firstOrNull { it.width == requested.width && it.height == requested.height }
+      ?: videoSizes
+        .filter { it.width <= requested.width && it.height <= requested.height }
+        .maxByOrNull { it.width.toLong() * it.height.toLong() }
       ?: videoSizes.firstOrNull { it.width <= 1920 }
       ?: Size(1920, 1080)
 
     val fpsRanges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
       ?.toList().orEmpty()
-    val chosenFps = fpsRanges.firstOrNull { it.lower == requested.targetFps && it.upper == requested.targetFps }
-      ?: fpsRanges.filter { it.upper >= requested.targetFps }.minByOrNull { it.upper - it.lower }
-      ?: fpsRanges.firstOrNull { it.upper == 30 && it.lower == 30 }
-      ?: fpsRanges.maxByOrNull { it.upper }
-      ?: Range(30, 30)
+
+    val chosenFps = if (requested.targetFps >= 60 && supportsHfr60ForSize(characteristics, size)) {
+      fpsRanges.firstOrNull { it.lower == 60 && it.upper == 60 }
+        ?: fpsRanges.filter { it.upper >= 60 }.minByOrNull { it.upper - it.lower }
+        ?: Range(60, 60)
+    } else {
+      fpsRanges.firstOrNull { it.lower == 30 && it.upper == 30 }
+        ?: fpsRanges.filter { it.upper >= 30 }.minByOrNull { it.upper - it.lower }
+        ?: fpsRanges.maxByOrNull { it.upper }
+        ?: Range(30, 30)
+    }
 
     return size to chosenFps
   }

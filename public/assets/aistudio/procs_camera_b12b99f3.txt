@@ -1,0 +1,12 @@
+  374 ?        00:00:00 qcom,cam_virtua
+  376 ?        00:00:00 qcom,cam170-cpa
+  388 ?        00:00:00 irq/85-qcom,tem
+  389 ?        00:00:00 irq/93-qcom,tem
+ 1131 ?        00:07:15 /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64
+ 1169 ?        00:11:06 media.hwcodec
+ 1344 ?        00:01:56 /system/bin/cameraserver
+ 1348 ?        00:00:03 media.extractor
+ 1349 ?        00:00:03 media.metrics
+ 1351 ?        00:00:58 /system/bin/mediaserver
+ 1452 ?        00:08:08 media.swcodec
+ 3533 ?        00:16:57 com.android.providers.media.module

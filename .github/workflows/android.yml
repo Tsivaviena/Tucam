@@ -59,10 +59,22 @@ jobs:
           fi
           cp app/build/outputs/apk/debug/app-debug.apk dist/test/Tucam-test.apk
 
-      - name: Build Aperture Replacement APK & Ready-to-Copy ROM Overlay (org.lineageos.aperture)
+      - name: Build System MIUI-HAL APK (com.android.camera) & Populate system/priv-app/Tucam
         run: |
           mkdir -p dist/rom-unpacked-overlay
           cp -r rom-unpacked-overlay/* dist/rom-unpacked-overlay/
+          mkdir -p dist/rom-unpacked-overlay/system/priv-app/Tucam/lib/arm64
+          if [ -f ./gradlew ]; then
+            ./gradlew assembleDebug -PtucamAppId=com.android.camera --no-daemon
+          else
+            gradle assembleDebug -PtucamAppId=com.android.camera --no-daemon
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk dist/rom-unpacked-overlay/system/priv-app/Tucam/Tucam.apk
+          unzip -jo app/build/outputs/apk/debug/app-debug.apk "lib/arm64-v8a/*.so" -d dist/rom-unpacked-overlay/system/priv-app/Tucam/lib/arm64/ || true
+          rm -f dist/rom-unpacked-overlay/system/priv-app/Tucam/lib/arm64/README_LIBS.txt
+
+      - name: Build System_ext Aperture APK (org.lineageos.aperture) & Populate system/system_ext/priv-app/Tucam
+        run: |
           mkdir -p dist/rom-unpacked-overlay/system/system_ext/priv-app/Tucam/lib/arm64
           if [ -f ./gradlew ]; then
             ./gradlew assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon

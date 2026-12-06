@@ -269,8 +269,8 @@ class MediaStoreRepository(private val context: Context) {
     config: PortraitBokehConfig,
     segmentationProcessor: PortraitSegmentationProcessor?,
   ): Bitmap {
-    val strength = (5.2f / config.fNumber.coerceIn(1.4f, 16f)).coerceIn(0.25f, 3.8f)
-    val blurRadiusSmall = (strength * 9.5f).roundToInt().coerceIn(3, 34)
+    val strength = (5.4f / config.fNumber.coerceIn(1.4f, 16f)).coerceIn(0.25f, 3.85f)
+    val blurRadiusSmall = (strength * 10.0f).roundToInt().coerceIn(3, 36)
     if (blurRadiusSmall <= 2) return uprightBitmap
 
     return runCatching {
@@ -299,16 +299,16 @@ class MediaStoreRepository(private val context: Context) {
             val dx = (u - cx) / rx
             val dy = (v - cy) / ry
             val d = sqrt(dx * dx + dy * dy)
-            val t = ((d - 0.65f) / 1.05f).coerceIn(0f, 1f)
+            val t = ((d - 0.62f) / 1.02f).coerceIn(0f, 1f)
             val smooth = t * t * (3f - 2f * t)
             maskFloats[y * maskW + x] = (1f - smooth).coerceIn(0f, 1f)
           }
         }
       }
 
-      // Build creamy downscaled background blur (1/4 resolution for rich DSLR optical radius & speed)
+      // Build creamy downscaled background blur (~640px long edge for rich DSLR optical radius & speed)
       val maxDim = max(uprightBitmap.width, uprightBitmap.height)
-      val dsFactor = max(3, maxDim / 720)
+      val dsFactor = max(3, maxDim / 640)
       val smallW = (uprightBitmap.width / dsFactor).coerceAtLeast(96)
       val smallH = (uprightBitmap.height / dsFactor).coerceAtLeast(96)
       val smallBlur = Bitmap.createScaledBitmap(uprightBitmap, smallW, smallH, true)
@@ -438,7 +438,7 @@ class MediaStoreRepository(private val context: Context) {
         val m01 = mask[y1 * maskW + x0]
         val m11 = mask[y1 * maskW + x1]
         val conf = (m00 + (m10 - m00) * tx) + ((m01 + (m11 - m01) * tx) - (m00 + (m10 - m00) * tx)) * ty
-        val t = ((conf - 0.24f) / 0.54f).coerceIn(0f, 1f)
+        val t = ((conf - 0.28f) / 0.44f).coerceIn(0f, 1f)
         val fg = t * t * (3f - 2f * t)
         if (fg >= 0.995f) continue
 

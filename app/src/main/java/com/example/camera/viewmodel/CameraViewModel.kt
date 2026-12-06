@@ -51,6 +51,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   private var focusDismissJob: Job? = null
   private var lastRearLens: TucanaLens = TucanaLens.MAIN
   private var measuredScreenAspect: Float? = null
+  private var preferLogicalSat: Boolean = false
 
   private val engine = TucanaCameraEngine(
     context = application,
@@ -148,6 +149,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     if (mode != CameraMode.PORTRAIT) {
       _portraitMaskFlow.value = null
     }
+    preferLogicalSat = false
     _uiState.update { state ->
       val next108 = if (mode == CameraMode.PHOTO) state.is108MpEnabled else false
       val nextLens = state.selectedLens
@@ -169,19 +171,20 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     if (!lens.isFront) {
       lastRearLens = lens
     }
+    // Direct lens pill taps always route to the true physical sensor (3, 0, 2, 5, 4, 1)
+    preferLogicalSat = false
     val caps = _uiState.value.capabilities
-    val physAvailable = lens.physicalId in caps.availableIds ||
-      ("10" in caps.availableIds &&
-        (lens == TucanaLens.MAIN || lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X))
+    val idsKnown = caps.availableIds.isNotEmpty()
+    val physAvailable = !idsKnown || lens.physicalId in caps.availableIds
     val auxBlocked = !physAvailable && (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO)
 
     _uiState.update { state ->
       val next108 = if (lens == TucanaLens.MAIN) state.is108MpEnabled else false
       val targetZoom = if (state.mode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio
       val banner = when {
-        auxBlocked -> "Capteur ${lens.shortLabel} masqué sur pkg test (utilisez Snapcam ou Aperture)"
+        auxBlocked -> "Capteur ${lens.shortLabel} bloqué (installez la variante système/Snapcam)"
         !physAvailable && (lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X) ->
-          "Zoom ${lens.shortLabel} sur capteur principal"
+          "Téléobjectif ${lens.shortLabel} indisponible → zoom numérique"
         else -> null
       }
       state.copy(
@@ -197,8 +200,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       viewModelScope.launch {
         delay(2200L)
         _uiState.update { s ->
-          if (s.statusBanner?.contains("pkg test") == true ||
-            s.statusBanner?.contains("capteur principal") == true
+          if (s.statusBanner?.contains("bloqué") == true ||
+            s.statusBanner?.contains("indisponible") == true
           ) {
             s.copy(statusBanner = null)
           } else {
@@ -240,7 +243,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       capabilities = state.capabilities,
     )
     val clamped = zoom.coerceIn(bounds.start, bounds.endInclusive)
-    val usingLogical = state.capabilities.activeCameraId == "10" || state.capabilities.activeCameraId == "6"
+    val satSupported = (state.mode == CameraMode.PHOTO || state.mode == CameraMode.VIDEO) &&
+      "10" in state.capabilities.availableIds
+
+    if (satSupported && state.selectedLens == TucanaLens.MAIN && clamped > 1.65f) {
+      preferLogicalSat = true
+    } else if (clamped < 0.85f && "3" in state.capabilities.availableIds) {
+      preferLogicalSat = false
+    } else if (state.capabilities.activeCameraId != "10" && state.capabilities.activeCameraId != "6") {
+      preferLogicalSat = false
+    }
+
+    val usingLogical = preferLogicalSat ||
+      state.capabilities.activeCameraId == "10" ||
+      state.capabilities.activeCameraId == "6"
+
     val nextLens = if (usingLogical) {
       when {
         clamped < 0.85f -> TucanaLens.ULTRA_WIDE
@@ -325,6 +342,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun toggle108Mp() {
+    preferLogicalSat = false
     _uiState.update { state ->
       val enable = !state.is108MpEnabled
       state.copy(
@@ -498,6 +516,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       lens = s.selectedLens,
       zoomRatio = s.zoomRatio,
       isZoomDragging = s.isZoomWheelOpen,
+      preferLogicalSat = preferLogicalSat,
       flashMode = s.flashMode,
       hdrMode = s.hdrMode,
       aspectRatio = s.aspectRatio,

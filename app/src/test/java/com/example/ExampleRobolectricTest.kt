@@ -124,7 +124,38 @@ class ExampleRobolectricTest {
 
     val mainBounds = helper.computeUiZoomBounds("0", baseCaps.copy(activeCameraId = "0", zoomRange = 1.0f..10f))
     assertEquals(1.0f, mainBounds.start, 0.001f)
-    assertEquals(10.0f, mainBounds.endInclusive, 0.001f)
+    assertEquals(50.0f, mainBounds.endInclusive, 0.001f)
+  }
+
+  @Test
+  fun `resolveTargetCameraId routes directly to physical sensors and activates SAT or 108MP cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val cm = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+    val shadowCm = org.robolectric.Shadows.shadowOf(cm)
+    listOf("0", "1", "2", "3", "4", "5", "6", "10").forEach { id ->
+      val chars = org.robolectric.shadows.ShadowCameraCharacteristics.newCameraCharacteristics()
+      val shadowChars = org.robolectric.Shadows.shadowOf(chars)
+      shadowChars.set(
+        android.hardware.camera2.CameraCharacteristics.LENS_FACING,
+        if (id == "1") android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
+        else android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK,
+      )
+      shadowCm.addCamera(id, chars)
+    }
+
+    val helper = com.example.camera.engine.CameraCharacteristicsHelper
+    helper.clearBlockedCache()
+
+    assertEquals("3", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.ULTRA_WIDE))
+    assertEquals("0", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.MAIN))
+    assertEquals("2", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_2X))
+    assertEquals("5", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
+    assertEquals("4", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.MACRO))
+    assertEquals("1", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.SELFIE))
+    assertEquals("10", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.MAIN, useLogicalSat = true))
+    assertEquals("0", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.MAIN, useLogicalSat = true, enable108Mp = true))
+    assertEquals("6", helper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.MAIN))
+    assertEquals("1", helper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.SELFIE))
   }
 }
 

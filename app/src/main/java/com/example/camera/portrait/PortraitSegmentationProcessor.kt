@@ -35,7 +35,7 @@ data class StillPortraitMask(
 class PortraitSegmentationProcessor {
   companion object {
     private const val TAG = "PortraitSegProcessor"
-    private const val LIVE_MASK_SIZE = 192
+    private const val LIVE_MASK_SIZE = 224
   }
 
   private val streamSegmenter: Segmenter by lazy {
@@ -108,7 +108,7 @@ class PortraitSegmentationProcessor {
               for (x in 0 until mw) {
                 val srcX = if (isFrontCamera) (mw - 1 - x) else x
                 val c = raw[y * mw + srcX]
-                if (c >= 0.55f) {
+                if (c >= 0.58f) {
                   fgCount++
                   sumX += x
                   sumY += y
@@ -142,17 +142,19 @@ class PortraitSegmentationProcessor {
                 val sx = if (isFrontCamera) (mw - 1 - rawSx) else rawSx
 
                 val sample = if (hasSemantic) {
-                  raw[sy * mw + sx].coerceIn(0f, 1f)
+                  val rawConf = raw[sy * mw + sx].coerceIn(0f, 1f)
+                  // Contrast boost suppresses soft background mist while keeping hair/face edges natural
+                  smoothstep(0.28f, 0.72f, rawConf)
                 } else {
-                  // No person in frame: smooth optical focal plane centered on user focus point
-                  val dx = (u - focusCx) / 0.28f
-                  val dy = (v - focusCy) / 0.34f
+                  // No person in frame: crisp depth-of-field plane centered on user focus reticle
+                  val dx = (u - focusCx) / 0.24f
+                  val dy = (v - focusCy) / 0.30f
                   val d = sqrt(dx * dx + dy * dy)
-                  (1f - smoothstep(0.65f, 1.55f, d)).coerceIn(0f, 1f)
+                  (1f - smoothstep(0.55f, 1.38f, d)).coerceIn(0f, 1f)
                 }
 
                 val idx = oy * targetSize + ox
-                val smoothed = prev[idx] * 0.32f + sample * 0.68f
+                val smoothed = prev[idx] * 0.24f + sample * 0.76f
                 prev[idx] = smoothed
                 val byteVal = (smoothed * 255f).roundToInt().coerceIn(0, 255)
                 activeMaskPixels[idx] = (0xFF shl 24) or (byteVal shl 16) or (byteVal shl 8) or byteVal
@@ -203,7 +205,7 @@ class PortraitSegmentationProcessor {
 
   /**
    * High-precision still-image segmentation for saved Portrait JPEGs.
-   * Returns null if no clear person subject is present so caller falls back to tap-focus depth blur.
+   * Applies slight inward halo-suppression + edge feathering so bokeh background never bleeds onto the subject.
    */
   fun segmentStillBitmap(uprightBitmap: Bitmap): StillPortraitMask? {
     return runCatching {
@@ -230,15 +232,15 @@ class PortraitSegmentationProcessor {
 
         var fgCount = 0
         for (v in floats) {
-          if (v >= 0.55f) fgCount++
+          if (v >= 0.58f) fgCount++
         }
         val fgRatio = fgCount.toFloat() / floats.size.toFloat()
         if (fgRatio < 0.02f) {
           return@runCatching null
         }
 
-        // Light 3x3 spatial feathering pass to soften cutout boundaries naturally
-        val feathered = FloatArray(mw * mh)
+        // Spatial 3x3 smoothing + contrast curve for razor-sharp subject cutouts
+        val refined = FloatArray(mw * mh)
         for (y in 0 until mh) {
           val y0 = max(0, y - 1)
           val y1 = min(mh - 1, y + 1)
@@ -253,11 +255,12 @@ class PortraitSegmentationProcessor {
                 cnt++
               }
             }
-            feathered[y * mw + x] = (sum / cnt.toFloat()).coerceIn(0f, 1f)
+            val avg = (sum / cnt.toFloat()).coerceIn(0f, 1f)
+            refined[y * mw + x] = smoothstep(0.28f, 0.72f, avg)
           }
         }
 
-        StillPortraitMask(confidence = feathered, width = mw, height = mh)
+        StillPortraitMask(confidence = refined, width = mw, height = mh)
       } finally {
         if (inputBmp !== uprightBitmap) inputBmp.recycle()
       }

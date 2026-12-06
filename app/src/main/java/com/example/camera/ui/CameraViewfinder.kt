@@ -87,7 +87,7 @@ private data class TransformCacheKey(
 fun CameraViewfinder(
   aspectRatio: AspectRatioOption,
   mode: CameraMode,
-  activeCameraId: String,
+  isBusy: Boolean,
   focusPointNormalized: Pair<Float, Float>?,
   detectedFaceCenter: Pair<Float, Float>?,
   detectedFaceRadius: Pair<Float, Float>?,
@@ -115,6 +115,7 @@ fun CameraViewfinder(
   val latestMinZoom by rememberUpdatedState(minZoom.coerceAtLeast(0.5f))
   val latestMaxZoom by rememberUpdatedState(maxZoom.coerceAtLeast(minZoom + 0.5f))
   val latestCanPinch by rememberUpdatedState(canPinchZoom && !isFrontCamera)
+  val latestIsBusy by rememberUpdatedState(isBusy)
   val latestOnPinchZoom by rememberUpdatedState(onPinchZoom)
   val latestOnTapToFocus by rememberUpdatedState(onTapToFocus)
   val latestOnStreamStalled by rememberUpdatedState(onStreamStalled)
@@ -125,8 +126,12 @@ fun CameraViewfinder(
   LaunchedEffect(Unit) {
     while (true) {
       delay(2500L)
+      if (latestIsBusy) {
+        lastFrameTickMs = System.currentTimeMillis()
+        continue
+      }
       val lastTick = lastFrameTickMs
-      if (lastTick > 0L && System.currentTimeMillis() - lastTick > 3800L) {
+      if (lastTick > 0L && System.currentTimeMillis() - lastTick > 4500L) {
         lastFrameTickMs = System.currentTimeMillis()
         latestOnStreamStalled()
       }
@@ -156,9 +161,9 @@ fun CameraViewfinder(
     label = "bokeh_ry",
   )
 
-  val shouldApplyShaderBokeh = mode == CameraMode.PORTRAIT && activeCameraId != "6" && portraitFNumber < 15.5f
+  val shouldApplyShaderBokeh = mode == CameraMode.PORTRAIT && portraitFNumber < 15.5f
   val targetBlurRadius = if (shouldApplyShaderBokeh) {
-    ((5.0f / portraitFNumber.coerceIn(1.4f, 16f)) * 10.5f).coerceIn(0f, 34f)
+    ((5.2f / portraitFNumber.coerceIn(1.4f, 16f)) * 10.5f).coerceIn(0f, 36f)
   } else {
     0f
   }
@@ -299,6 +304,7 @@ fun CameraViewfinder(
           applyPortraitBokehEffect(
             view = view,
             blurRadius = smoothBlurRadius,
+            previewSize = previewSize,
             maskBitmap = portraitMask,
             subjectCenterX = smoothCx,
             subjectCenterY = smoothCy,
@@ -529,10 +535,10 @@ half4 sampleTap(float2 coord, float2 off, float r, float centerBg, inout float w
     float2 tapPos = coord + off * r;
     half4 s = content.eval(tapPos);
     float tapFg = float(mask.eval(tapPos).r);
-    float tapBg = 1.0 - smoothstep(0.24, 0.72, tapFg);
-    float leakGuard = mix(0.08, 1.0, tapBg);
+    float tapBg = 1.0 - smoothstep(0.28, 0.72, tapFg);
+    float leakGuard = mix(0.05, 1.0, tapBg);
     half luma = dot(s.rgb, half3(0.299, 0.587, 0.114));
-    float bloom = 1.0 + float(luma) * float(luma) * 1.35 * centerBg;
+    float bloom = 1.0 + float(luma) * float(luma) * 1.45 * centerBg;
     float w = leakGuard * bloom;
     wSum += w;
     return s * w;
@@ -544,7 +550,7 @@ half4 main(float2 fragCoord) {
         return centerPx;
     }
     float fg = float(mask.eval(fragCoord).r);
-    float bg = 1.0 - smoothstep(0.26, 0.74, fg);
+    float bg = 1.0 - smoothstep(0.28, 0.72, fg);
     if (bg <= 0.02) {
         return centerPx;
     }
@@ -622,6 +628,7 @@ private var bokehShaderFailed: Boolean = false
 private fun applyPortraitBokehEffect(
   view: TextureView,
   blurRadius: Float,
+  previewSize: android.util.Size,
   maskBitmap: Bitmap?,
   subjectCenterX: Float,
   subjectCenterY: Float,
@@ -636,6 +643,7 @@ private fun applyPortraitBokehEffect(
   applyPortraitBokehEffectApi33(
     view = view,
     blurRadius = blurRadius,
+    previewSize = previewSize,
     maskBitmap = maskBitmap,
     subjectCenterX = subjectCenterX,
     subjectCenterY = subjectCenterY,
@@ -648,6 +656,7 @@ private fun applyPortraitBokehEffect(
 private fun applyPortraitBokehEffectApi33(
   view: TextureView,
   blurRadius: Float,
+  previewSize: android.util.Size,
   maskBitmap: Bitmap?,
   subjectCenterX: Float,
   subjectCenterY: Float,
@@ -659,11 +668,17 @@ private fun applyPortraitBokehEffectApi33(
       val shader = (cachedMaskedShader as? RuntimeShader)
         ?: RuntimeShader(PORTRAIT_BOKEH_MASKED_AGSL).also { cachedMaskedShader = it }
       val maskShader = BitmapShader(maskBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+      val vw = view.width.toFloat()
+      val vh = view.height.toFloat()
       val scaleMatrix = Matrix().apply {
-        setScale(
-          view.width.toFloat() / maskBitmap.width.toFloat(),
-          view.height.toFloat() / maskBitmap.height.toFloat(),
-        )
+        setScale(vw / maskBitmap.width.toFloat(), vh / maskBitmap.height.toFloat())
+        if (previewSize.width > 0 && previewSize.height > 0) {
+          val viewAspect = vw / vh
+          val bufferAspect = previewSize.height.toFloat() / previewSize.width.toFloat()
+          val sx = if (bufferAspect > viewAspect) bufferAspect / viewAspect else 1f
+          val sy = if (bufferAspect > viewAspect) 1f else viewAspect / bufferAspect
+          postScale(sx, sy, vw / 2f, vh / 2f)
+        }
       }
       maskShader.setLocalMatrix(scaleMatrix)
       shader.setInputShader("mask", maskShader)

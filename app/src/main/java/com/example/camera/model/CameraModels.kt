@@ -59,20 +59,21 @@ enum class AppThemeMode(val label: String) {
 }
 
 enum class ProOutputFormat(val label: String, val description: String) {
-  JPEG("JPEG", "Traitement rapide et léger, compatible avec tous les capteurs."),
-  RAW_DNG("RAW (DNG)", "Fichier brut 10/12 bits sur capteurs 0.6x, 1x, Macro et Selfie."),
-  RAW_AND_JPEG("RAW + JPEG", "Enregistre un DNG et un JPEG simultanément sur capteurs compatibles."),
+  JPEG("JPEG", "Capture rapide et légère, compatible avec tous les objectifs."),
+  RAW_DNG("RAW (DNG)", "Négatif numérique brut sur 0.6x, 1x, Macro et Selfie."),
+  RAW_AND_JPEG("RAW + JPEG", "Double sauvegarde DNG + JPEG sur les capteurs compatibles."),
 }
 
 enum class VideoQualityOption(
   val label: String,
+  val detailLabel: String,
   val width: Int,
   val height: Int,
   val targetFps: Int,
 ) {
-  UHD_4K_60("4K 60 fps", 3840, 2160, 60),
-  UHD_4K_30("4K 30 fps", 3840, 2160, 30),
-  FHD_1080P_60("1080p 60 fps", 1920, 1080, 60),
+  FHD_1080P_30("1080p 30", "Full HD fluide", 1920, 1080, 30),
+  FHD_1080P_60("1080p 60", "HFR natif CamX", 1920, 1080, 60),
+  UHD_4K_30("4K 30", "Ultra HD 2160p", 3840, 2160, 30),
 }
 
 enum class ProParamType {
@@ -101,18 +102,18 @@ data class PortraitBokehConfig(
 )
 
 data class SensorCapabilities(
-  val activeCameraId: String = "10",
+  val activeCameraId: String = "0",
   val isoRange: Range<Int> = Range(100, 3200),
   val exposureRangeNs: Range<Long> = Range(100_000L, 1_000_000_000L),
   val minFocusDistance: Float = 10f,
-  val zoomRange: ClosedFloatingPointRange<Float> = 0.6f..50f,
+  val zoomRange: ClosedFloatingPointRange<Float> = 1.0f..10f,
   val hardwareSupportsRaw: Boolean = false,
   val supports108Mp: Boolean = false,
   val previewSize: Size = Size(1440, 1080),
   val availableIds: List<String> = emptyList(),
   val auxCamerasVisible: Boolean = false,
   val isTucanaHardware: Boolean = false,
-  val aeCompRange: Range<Int> = Range(-12, 12),
+  val aeCompRange: Range<Int> = Range(-24, 24),
   val aeCompStep: Float = 1f / 6f,
   val activeHighResLabel: String? = null,
 )
@@ -127,7 +128,7 @@ data class TurboFrameMetrics(
 data class AppSettings(
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val proOutputFormat: ProOutputFormat = ProOutputFormat.RAW_AND_JPEG,
-  val videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_60,
+  val videoQuality: VideoQualityOption = VideoQualityOption.UHD_4K_30,
 )
 
 data class CameraUiState(

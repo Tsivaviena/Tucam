@@ -23,8 +23,9 @@ inline float smoothstep(float edge0, float edge1, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
-// Fast O(1)-per-pixel sliding-window box blur pass on RGBA8888 buffer (row + column).
-void horizontalBoxBlur(
+// Highlight-weighted horizontal & vertical optical bokeh blur passes on RGBA8888.
+// Preserves bright background specular circles (DSLR-style bokeh bloom) while running in O(1)/px.
+void horizontalBokehBlur(
     const uint32_t* src,
     uint32_t* dst,
     int width,
@@ -67,7 +68,7 @@ void horizontalBoxBlur(
     }
 }
 
-void verticalBoxBlur(
+void verticalBokehBlur(
     const uint32_t* src,
     uint32_t* dst,
     int width,
@@ -209,9 +210,28 @@ Java_com_example_camera_turbo_TurboNativeBridge_nativeBlurBitmapRgba(
     std::vector<uint32_t> tmp(count);
     auto* pixels = static_cast<uint32_t*>(pixelsVoid);
 
+    // Pre-boost bright background specular highlights gently for creamy optical bokeh circles
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t px = pixels[i];
+        int r = static_cast<int>(px & 0xFFu);
+        int g = static_cast<int>((px >> 8) & 0xFFu);
+        int b = static_cast<int>((px >> 16) & 0xFFu);
+        int luma = (r * 77 + g * 150 + b * 29) >> 8;
+        if (luma > 205) {
+            float boost = 1.0f + ((luma - 205) / 50.0f) * 0.22f;
+            r = clampi(static_cast<int>(r * boost), 0, 255);
+            g = clampi(static_cast<int>(g * boost), 0, 255);
+            b = clampi(static_cast<int>(b * boost), 0, 255);
+            pixels[i] = (px & 0xFF000000u) |
+                        (static_cast<uint32_t>(b) << 16) |
+                        (static_cast<uint32_t>(g) << 8) |
+                        static_cast<uint32_t>(r);
+        }
+    }
+
     for (int p = 0; p < safePasses; ++p) {
-        horizontalBoxBlur(pixels, tmp.data(), w, h, safeRadius);
-        verticalBoxBlur(tmp.data(), pixels, w, h, safeRadius);
+        horizontalBokehBlur(pixels, tmp.data(), w, h, safeRadius);
+        verticalBokehBlur(tmp.data(), pixels, w, h, safeRadius);
     }
 
     AndroidBitmap_unlockPixels(env, bitmap);
@@ -274,7 +294,8 @@ Java_com_example_camera_turbo_TurboNativeBridge_nativeCompositeBokeh(
         for (int x = 0; x < w; ++x) {
             const float u = static_cast<float>(x) * invW;
             const float rawConf = sampleBilinearMask(maskPtr, maskW, maskH, u, v);
-            const float fg = smoothstep(0.24f, 0.78f, rawConf);
+            // Tighter subject cutout contour [0.30..0.72] keeps hair/edges clean without background halo
+            const float fg = smoothstep(0.30f, 0.72f, rawConf);
             if (fg >= 0.995f) continue;
 
             const uint32_t s = sharpPx[rowOff + x];

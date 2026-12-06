@@ -95,7 +95,23 @@ class ExampleUnitTest {
 
     val mainBounds = helper.computeUiZoomBounds("0", baseCaps.copy(activeCameraId = "0", zoomRange = 1.0f..10f))
     assertEquals(1.0f, mainBounds.start, 0.001f)
-    assertEquals(10.0f, mainBounds.endInclusive, 0.001f)
+    assertEquals(50.0f, mainBounds.endInclusive, 0.001f)
+
+    val mainIsolated = helper.computeUiZoomBounds("0", SensorCapabilities(activeCameraId = "0", zoomRange = 1.0f..10f, availableIds = listOf("0", "1")))
+    assertEquals(1.0f, mainIsolated.start, 0.001f)
+    assertEquals(10.0f, mainIsolated.endInclusive, 0.001f)
+  }
+
+  @Test
+  fun videoQualityOptionsMatchTucanaHalWithoutUnsupported4k60() {
+    val entries = com.example.camera.model.VideoQualityOption.entries
+    assertEquals(3, entries.size)
+    assertEquals(1920, entries[0].width)
+    assertEquals(30, entries[0].targetFps)
+    assertEquals(1920, entries[1].width)
+    assertEquals(60, entries[1].targetFps)
+    assertEquals(3840, entries[2].width)
+    assertEquals(30, entries[2].targetFps)
   }
 }
 
