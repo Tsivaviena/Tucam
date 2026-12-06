@@ -2,10 +2,11 @@ name: Build Tucam APK
 
 on:
   push:
-    branches: [ main, master ]
   pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -26,13 +27,11 @@ jobs:
           SDK_MANAGER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1)
           if [ -n "$SDK_MANAGER" ]; then
             yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
-            "$SDK_MANAGER" "ndk;27.2.12479018" "cmake;3.22.1"
+            yes | "$SDK_MANAGER" "ndk;27.2.12479018" "cmake;3.22.1"
           fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
 
       - name: Ensure debug keystore exists for CI build
         run: |
@@ -65,9 +64,9 @@ jobs:
           cp -r rom-unpacked-overlay/* dist/rom-unpacked-overlay/
           mkdir -p dist/rom-unpacked-overlay/system/priv-app/Tucam/lib/arm64
           if [ -f ./gradlew ]; then
-            ./gradlew assembleDebug -PtucamAppId=com.android.camera --no-daemon
+            ./gradlew assembleDebug -PtucamAppId=com.android.camera --no-daemon --no-configuration-cache
           else
-            gradle assembleDebug -PtucamAppId=com.android.camera --no-daemon
+            gradle assembleDebug -PtucamAppId=com.android.camera --no-daemon --no-configuration-cache
           fi
           cp app/build/outputs/apk/debug/app-debug.apk dist/rom-unpacked-overlay/system/priv-app/Tucam/Tucam.apk
           unzip -jo app/build/outputs/apk/debug/app-debug.apk "lib/arm64-v8a/*.so" -d dist/rom-unpacked-overlay/system/priv-app/Tucam/lib/arm64/ || true
@@ -77,9 +76,9 @@ jobs:
         run: |
           mkdir -p dist/rom-unpacked-overlay/system/system_ext/priv-app/Tucam/lib/arm64
           if [ -f ./gradlew ]; then
-            ./gradlew assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon
+            ./gradlew assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon --no-configuration-cache
           else
-            gradle assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon
+            gradle assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon --no-configuration-cache
           fi
           cp app/build/outputs/apk/debug/app-debug.apk dist/rom-unpacked-overlay/system/system_ext/priv-app/Tucam/Tucam.apk
           unzip -jo app/build/outputs/apk/debug/app-debug.apk "lib/arm64-v8a/*.so" -d dist/rom-unpacked-overlay/system/system_ext/priv-app/Tucam/lib/arm64/ || true
@@ -89,9 +88,9 @@ jobs:
         run: |
           mkdir -p dist/snapcam
           if [ -f ./gradlew ]; then
-            ./gradlew assembleDebug -PtucamAppId=org.codeaurora.snapcam --no-daemon
+            ./gradlew assembleDebug -PtucamAppId=org.codeaurora.snapcam --no-daemon --no-configuration-cache
           else
-            gradle assembleDebug -PtucamAppId=org.codeaurora.snapcam --no-daemon
+            gradle assembleDebug -PtucamAppId=org.codeaurora.snapcam --no-daemon --no-configuration-cache
           fi
           cp app/build/outputs/apk/debug/app-debug.apk dist/snapcam/Tucam-snapcam.apk
 
