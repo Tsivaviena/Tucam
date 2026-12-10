@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<permissions>
-    <privapp-permissions package="org.lineageos.aperture">
-        <!-- Tucam n'exige aucune permission signature|privileged bloquante, ce fichier évite tout rejet PrivappPermissionsEnforcer sur Android 12-16 -->
-    </privapp-permissions>
-</permissions>

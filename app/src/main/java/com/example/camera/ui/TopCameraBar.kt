@@ -24,8 +24,8 @@ import androidx.compose.material.icons.outlined.FlashAuto
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.Highlight
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,11 +59,10 @@ fun TopCameraBar(
   onHdrClick: () -> Unit,
   onTimerClick: () -> Unit,
   onRatioClick: () -> Unit,
-  on108MpClick: () -> Unit,
   onSettingsClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val topScrimAlpha = if (state.aspectRatio == AspectRatioOption.FULL_SCREEN) 0.45f else 0.70f
+  val topScrimAlpha = if (state.aspectRatio == AspectRatioOption.FULL_SCREEN) 0.45f else 0.72f
 
   Column(
     modifier = modifier
@@ -72,13 +71,13 @@ fun TopCameraBar(
         Brush.verticalGradient(
           colors = listOf(
             Color.Black.copy(alpha = topScrimAlpha),
-            Color.Black.copy(alpha = topScrimAlpha * 0.45f),
+            Color.Black.copy(alpha = topScrimAlpha * 0.42f),
             Color.Transparent,
           )
         )
       )
       .statusBarsPadding()
-      .padding(horizontal = 10.dp, vertical = 4.dp),
+      .padding(horizontal = 12.dp, vertical = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     Row(
@@ -123,7 +122,7 @@ fun TopCameraBar(
           .minimumInteractiveComponentSize()
           .clip(RoundedCornerShape(16.dp))
           .clickable(onClick = onHdrClick)
-          .padding(horizontal = 8.dp, vertical = 6.dp)
+          .padding(horizontal = 10.dp, vertical = 6.dp)
           .testTag("hdr_button"),
         contentAlignment = Alignment.Center,
       ) {
@@ -191,25 +190,6 @@ fun TopCameraBar(
         }
       }
 
-      Box(
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .clip(RoundedCornerShape(14.dp))
-          .background(
-            if (state.is108MpEnabled) LeicaAmber else Color.White.copy(alpha = 0.14f)
-          )
-          .clickable(onClick = on108MpClick)
-          .padding(horizontal = 10.dp, vertical = 5.dp)
-          .testTag("button_108mp"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = stringResource(R.string.label_108mp),
-          style = MaterialTheme.typography.labelSmall,
-          color = if (state.is108MpEnabled) Color.Black else PureWhite,
-        )
-      }
-
       IconButton(
         onClick = onSettingsClick,
         modifier = Modifier
@@ -217,7 +197,7 @@ fun TopCameraBar(
           .testTag("settings_button"),
       ) {
         Icon(
-          imageVector = Icons.Outlined.Tune,
+          imageVector = Icons.Outlined.Settings,
           contentDescription = stringResource(R.string.cd_settings),
           tint = PureWhite,
           modifier = Modifier.size(21.dp),
@@ -225,11 +205,11 @@ fun TopCameraBar(
       }
     }
 
-    val highResText = if (state.is108MpEnabled) state.capabilities.activeHighResLabel else null
+    val highResText = if (state.is108MpActive) state.capabilities.activeHighResLabel else null
 
     AnimatedVisibility(
       visible = state.isRecording || state.statusBanner != null || highResText != null ||
-        state.mode == CameraMode.PRO || state.mode == CameraMode.PORTRAIT,
+        state.mode == CameraMode.PRO || state.mode == CameraMode.PORTRAIT || state.mode == CameraMode.MACRO,
       enter = fadeIn(),
       exit = fadeOut(),
     ) {
@@ -260,34 +240,13 @@ fun TopCameraBar(
           }
         }
         state.statusBanner != null -> {
-          Box(
-            modifier = Modifier
-              .padding(top = 4.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(Color.Black.copy(alpha = 0.52f))
-              .padding(horizontal = 12.dp, vertical = 4.dp),
-          ) {
-            Text(
-              text = state.statusBanner,
-              style = MaterialTheme.typography.labelSmall,
-              color = LeicaAmber,
-            )
-          }
+          MiuiTopPill(text = state.statusBanner, color = LeicaAmber)
         }
         highResText != null -> {
-          Box(
-            modifier = Modifier
-              .padding(top = 4.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(Color.Black.copy(alpha = 0.52f))
-              .padding(horizontal = 12.dp, vertical = 4.dp),
-          ) {
-            Text(
-              text = highResText,
-              style = MaterialTheme.typography.labelSmall,
-              color = LeicaAmber,
-            )
-          }
+          MiuiTopPill(text = highResText, color = LeicaAmber)
+        }
+        state.mode == CameraMode.MACRO -> {
+          MiuiTopPill(text = "Super Macro • 2–10 cm", color = LeicaAmber)
         }
         state.mode == CameraMode.PORTRAIT -> {
           val bokehLabel = if (state.hasSemanticPortraitSubject) {
@@ -295,19 +254,7 @@ fun TopCameraBar(
           } else {
             "Portrait • f/${state.portraitFNumber}"
           }
-          Box(
-            modifier = Modifier
-              .padding(top = 4.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(Color.Black.copy(alpha = 0.52f))
-              .padding(horizontal = 12.dp, vertical = 4.dp),
-          ) {
-            Text(
-              text = bokehLabel,
-              style = MaterialTheme.typography.labelSmall,
-              color = LeicaAmber,
-            )
-          }
+          MiuiTopPill(text = bokehLabel, color = LeicaAmber)
         }
         state.mode == CameraMode.PRO -> {
           val rawText = when {
@@ -315,21 +262,29 @@ fun TopCameraBar(
             state.isRawActiveForCurrentShot -> state.settings.proOutputFormat.label
             else -> "JPEG"
           }
-          Box(
-            modifier = Modifier
-              .padding(top = 4.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(Color.Black.copy(alpha = 0.52f))
-              .padding(horizontal = 10.dp, vertical = 4.dp),
-          ) {
-            Text(
-              text = rawText,
-              style = MaterialTheme.typography.labelSmall,
-              color = if (state.isRawActiveForCurrentShot) LeicaAmber else PureWhite,
-            )
-          }
+          MiuiTopPill(
+            text = rawText,
+            color = if (state.isRawActiveForCurrentShot) LeicaAmber else PureWhite,
+          )
         }
       }
     }
+  }
+}
+
+@Composable
+private fun MiuiTopPill(text: String, color: Color) {
+  Box(
+    modifier = Modifier
+      .padding(top = 4.dp)
+      .clip(RoundedCornerShape(14.dp))
+      .background(Color.Black.copy(alpha = 0.56f))
+      .padding(horizontal = 12.dp, vertical = 4.dp),
+  ) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelSmall,
+      color = color,
+    )
   }
 }

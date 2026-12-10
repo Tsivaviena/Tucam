@@ -10,13 +10,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,7 +81,11 @@ fun LensSelectorAndDial(
   modifier: Modifier = Modifier,
 ) {
   val haptic = LocalHapticFeedback.current
-  val canUseZoomWheel = mode != CameraMode.PRO && selectedLens != TucanaLens.SELFIE && selectedLens != TucanaLens.MACRO
+  val canUseZoomWheel = mode != CameraMode.PRO &&
+    mode != CameraMode.MP_108 &&
+    mode != CameraMode.MACRO &&
+    selectedLens != TucanaLens.SELFIE &&
+    selectedLens != TucanaLens.MACRO
   val safeMin = minZoom.coerceAtLeast(0.5f)
   val safeMax = maxZoom.coerceAtLeast(safeMin + 1f)
   val latestZoom by rememberUpdatedState(zoomRatio)
@@ -96,7 +99,7 @@ fun LensSelectorAndDial(
       enter = fadeIn() + slideInVertically { it / 2 },
       exit = fadeOut() + slideOutVertically { it / 2 },
     ) {
-      SemiCircularZoomDial(
+      MiuiContinuousZoomArc(
         zoomRatio = zoomRatio,
         minZoom = safeMin,
         maxZoom = safeMax,
@@ -105,21 +108,22 @@ fun LensSelectorAndDial(
       )
     }
 
+    // Authentic MIUI 4-stop optical zoom capsule: 0.6 · 1x · 2 · 5
+    // Supports continuous horizontal drag across the entire capsule (0.6x -> 50x).
     val lenses = listOf(
       TucanaLens.ULTRA_WIDE,
       TucanaLens.MAIN,
       TucanaLens.TELE_2X,
       TucanaLens.TELE_5X,
-      TucanaLens.MACRO,
     )
 
     var dragZoomAccum by remember { mutableFloatStateOf(zoomRatio) }
+    var lastHapticBucket by remember { mutableFloatStateOf(-1f) }
 
-    // Sleek iOS/HyperOS single frosted capsule without double borders
     Row(
       modifier = Modifier
-        .clip(RoundedCornerShape(24.dp))
-        .background(Color(0x88101218))
+        .clip(RoundedCornerShape(22.dp))
+        .background(Color(0x78000000))
         .pointerInput(canUseZoomWheel, safeMin, safeMax) {
           if (!canUseZoomWheel) return@pointerInput
           detectHorizontalDragGestures(
@@ -128,8 +132,13 @@ fun LensSelectorAndDial(
               onZoomChange(dragZoomAccum, true, true)
             },
             onHorizontalDrag = { _, dragAmount ->
-              val factor = exp(-dragAmount / 240f)
+              val factor = exp(-dragAmount / 220f)
               dragZoomAccum = (dragZoomAccum * factor).coerceIn(safeMin, safeMax)
+              val bucket = (ln(dragZoomAccum) * 8f).roundToInt().toFloat()
+              if (bucket != lastHapticBucket) {
+                lastHapticBucket = bucket
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              }
               onZoomChange(dragZoomAccum, true, true)
             },
             onDragEnd = {
@@ -142,31 +151,35 @@ fun LensSelectorAndDial(
         }
         .padding(horizontal = 6.dp, vertical = 4.dp)
         .testTag("lens_selector_row"),
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       lenses.forEach { lens ->
         val isSelected = selectedLens == lens
         val scale by animateFloatAsState(
-          targetValue = if (isSelected) 1.08f else 0.94f,
-          animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+          targetValue = if (isSelected) 1.06f else 0.94f,
+          animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
           label = "lens_pill_scale",
         )
         val labelText = when {
-          isSelected && canUseZoomWheel && lens != TucanaLens.MACRO &&
-            kotlin.math.abs(zoomRatio - lens.defaultZoomRatio) > 0.08f -> {
-            if (zoomRatio >= 9.95f) "${zoomRatio.roundToInt()}x" else String.format("%.1fx", zoomRatio)
+          isSelected && canUseZoomWheel -> {
+            if (zoomRatio >= 9.95f) "${zoomRatio.roundToInt()}x"
+            else if (kotlin.math.abs(zoomRatio - 1.0f) < 0.05f) "1x"
+            else String.format("%.1fx", zoomRatio)
           }
           else -> lens.shortLabel
         }
 
         Box(
           modifier = Modifier
-            .size(38.dp)
+            .size(36.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(
-              if (isSelected) Color.White.copy(alpha = 0.22f) else Color.Transparent
+            .background(if (isSelected) Color(0xCC1E2026) else Color.Transparent)
+            .border(
+              width = if (isSelected) 1.2.dp else 0.dp,
+              color = if (isSelected) LeicaAmber else Color.Transparent,
+              shape = CircleShape,
             )
             .clickable {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -179,20 +192,11 @@ fun LensSelectorAndDial(
             .testTag("lens_${lens.physicalId}"),
           contentAlignment = Alignment.Center,
         ) {
-          if (lens == TucanaLens.MACRO) {
-            Icon(
-              imageVector = Icons.Outlined.Spa,
-              contentDescription = stringResource(R.string.cd_macro),
-              tint = if (isSelected) LeicaAmber else PureWhite.copy(alpha = 0.85f),
-              modifier = Modifier.size(17.dp),
-            )
-          } else {
-            Text(
-              text = labelText,
-              style = MaterialTheme.typography.labelSmall,
-              color = if (isSelected) LeicaAmber else PureWhite.copy(alpha = 0.85f),
-            )
-          }
+          Text(
+            text = labelText,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isSelected) LeicaAmber else PureWhite.copy(alpha = 0.88f),
+          )
         }
       }
     }
@@ -200,7 +204,7 @@ fun LensSelectorAndDial(
 }
 
 @Composable
-private fun SemiCircularZoomDial(
+private fun MiuiContinuousZoomArc(
   zoomRatio: Float,
   minZoom: Float,
   maxZoom: Float,
@@ -221,23 +225,23 @@ private fun SemiCircularZoomDial(
   Column(
     modifier = Modifier
       .padding(bottom = 8.dp)
-      .width(304.dp)
-      .clip(RoundedCornerShape(24.dp))
-      .background(Color(0xA6101218))
+      .width(320.dp)
+      .clip(RoundedCornerShape(26.dp))
+      .background(Color(0x9E0A0B0F))
       .padding(top = 8.dp, bottom = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    val presets = listOf(1f, 2f, 5f, 10f, 25f, 50f).filter { it >= minZoom - 0.05f && it <= maxZoom + 0.05f }
+    val presets = listOf(0.6f, 1f, 2f, 5f, 10f, 50f).filter { it >= minZoom - 0.05f && it <= maxZoom + 0.05f }
 
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp),
+        .padding(horizontal = 14.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = if (maxZoom >= 49f) "50x OPT+HYB" else "MAX ${maxZoom.roundToInt()}x",
+        text = "ZOOM CONTINU",
         style = MaterialTheme.typography.labelSmall,
         color = OpticalGray,
       )
@@ -275,7 +279,8 @@ private fun SemiCircularZoomDial(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         presets.forEach { preset ->
-          val active = kotlin.math.abs(effectiveDisplayZoom - preset) < (if (preset >= 10f) 0.8f else 0.25f)
+          val active = kotlin.math.abs(effectiveDisplayZoom - preset) < (if (preset >= 10f) 0.9f else 0.22f)
+          val label = if (preset < 1f) String.format("%.1fx", preset) else "${preset.roundToInt()}x"
           Box(
             modifier = Modifier
               .clip(RoundedCornerShape(10.dp))
@@ -286,11 +291,11 @@ private fun SemiCircularZoomDial(
                 onZoomChange(dragZoom, false, true)
               }
               .padding(horizontal = 8.dp, vertical = 4.dp)
-              .testTag("zoom_preset_${preset.roundToInt()}x"),
+              .testTag("zoom_preset_${label.replace('.', '_')}"),
             contentAlignment = Alignment.Center,
           ) {
             Text(
-              text = "${preset.roundToInt()}x",
+              text = label,
               style = MaterialTheme.typography.labelSmall,
               color = if (active) Color.Black else PureWhite,
             )
@@ -302,7 +307,7 @@ private fun SemiCircularZoomDial(
     Box(
       modifier = Modifier
         .fillMaxWidth()
-        .height(86.dp)
+        .height(84.dp)
         .pointerInput(minZoom, maxZoom) {
           detectHorizontalDragGestures(
             onDragStart = {
@@ -312,9 +317,9 @@ private fun SemiCircularZoomDial(
             onHorizontalDrag = { _, dragAmount ->
               val currentNorm = ((ln(dragZoom.coerceIn(minZoom, maxZoom)) - logMin) / logSpan)
                 .coerceIn(0f, 1f)
-              val nextNorm = (currentNorm - dragAmount / 520f).coerceIn(0f, 1f)
+              val nextNorm = (currentNorm - dragAmount / 500f).coerceIn(0f, 1f)
               dragZoom = exp(logMin + nextNorm * logSpan).coerceIn(minZoom, maxZoom)
-              val tickIndex = (nextNorm * 24f).roundToInt().toFloat()
+              val tickIndex = (nextNorm * 28f).roundToInt().toFloat()
               if (tickIndex != lastStopIndex) {
                 lastStopIndex = tickIndex
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -333,7 +338,7 @@ private fun SemiCircularZoomDial(
         }
         .testTag("zoom_wheel_canvas"),
     ) {
-      Canvas(modifier = Modifier.fillMaxWidth().height(86.dp)) {
+      Canvas(modifier = Modifier.fillMaxWidth().height(84.dp)) {
         val centerX = size.width / 2f
         val radius = size.width * 0.72f
         val arcCenterY = radius + 16.dp.toPx()
@@ -351,14 +356,14 @@ private fun SemiCircularZoomDial(
           style = Stroke(width = 1.dp.toPx()),
         )
 
-        val totalTicks = 40
-        val sweepDeg = 76f
+        val totalTicks = 48
+        val sweepDeg = 80f
         for (i in 0..totalTicks) {
           val tickNorm = i.toFloat() / totalTicks.toFloat()
           val angleDeg = -90f + (tickNorm - norm) * sweepDeg
           if (angleDeg in -132f..-48f) {
             val rad = angleDeg * (PI / 180.0)
-            val isMajor = i % 5 == 0
+            val isMajor = i % 6 == 0
             val innerR = radius - (if (isMajor) 14.dp.toPx() else 7.dp.toPx())
             val outerR = radius
             val start = Offset(
@@ -383,7 +388,7 @@ private fun SemiCircularZoomDial(
           color = LeicaAmber,
           start = Offset(centerX, arcCenterY - radius - 8.dp.toPx()),
           end = Offset(centerX, arcCenterY - radius + 18.dp.toPx()),
-          strokeWidth = 2.4.dp.toPx(),
+          strokeWidth = 2.6.dp.toPx(),
           cap = StrokeCap.Round,
         )
       }

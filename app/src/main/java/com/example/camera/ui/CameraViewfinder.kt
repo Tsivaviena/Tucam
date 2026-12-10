@@ -122,7 +122,6 @@ fun CameraViewfinder(
   var isPinchingZoom by remember { mutableStateOf(false) }
   var lastFrameTickMs by remember { mutableLongStateOf(0L) }
 
-  // Watchdog: recovers automatically if HAL stops delivering frames after extended usage
   LaunchedEffect(Unit) {
     while (true) {
       delay(2500L)
@@ -163,7 +162,7 @@ fun CameraViewfinder(
 
   val shouldApplyShaderBokeh = mode == CameraMode.PORTRAIT && portraitFNumber < 15.5f
   val targetBlurRadius = if (shouldApplyShaderBokeh) {
-    ((5.2f / portraitFNumber.coerceIn(1.4f, 16f)) * 10.5f).coerceIn(0f, 36f)
+    ((5.2f / portraitFNumber.coerceIn(1.4f, 16f)) * 9.0f).coerceIn(0f, 30f)
   } else {
     0f
   }
@@ -208,7 +207,7 @@ fun CameraViewfinder(
       label = "vf_height",
     )
     val animCorner by animateDpAsState(
-      targetValue = if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.dp else 18.dp,
+      targetValue = if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.dp else 10.dp,
       animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
       label = "vf_corner",
     )
@@ -315,28 +314,27 @@ fun CameraViewfinder(
         modifier = Modifier.fillMaxSize(),
       )
 
-      // Subtle subject bounding frame in Portrait mode when tracking a subject
+      // Subtle MIUI-style face tracking brackets in Portrait mode
       if (mode == CameraMode.PORTRAIT) {
         detectedFaceCenter?.let { (fx, fy) ->
           val rx = detectedFaceRadius?.first ?: 0.2f
           val ry = detectedFaceRadius?.second ?: 0.24f
           Canvas(modifier = Modifier.fillMaxSize()) {
-            val boxW = (rx * 1.45f * size.width).coerceIn(58.dp.toPx(), size.width * 0.62f)
-            val boxH = (ry * 1.45f * size.height).coerceIn(68.dp.toPx(), size.height * 0.62f)
+            val boxW = (rx * 1.4f * size.width).coerceIn(58.dp.toPx(), size.width * 0.62f)
+            val boxH = (ry * 1.4f * size.height).coerceIn(68.dp.toPx(), size.height * 0.62f)
             val left = (fx * size.width - boxW / 2f).coerceIn(8f, size.width - boxW - 8f)
             val top = (fy * size.height - boxH / 2f).coerceIn(8f, size.height - boxH - 8f)
             drawRoundRect(
-              color = LeicaAmber.copy(alpha = 0.72f),
+              color = LeicaAmber.copy(alpha = 0.65f),
               topLeft = Offset(left, top),
               size = Size(boxW, boxH),
-              cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-              style = Stroke(width = 1.4.dp.toPx()),
+              cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+              style = Stroke(width = 1.2.dp.toPx()),
             )
           }
         }
       }
 
-      // Live Pinch Zoom Pill
       AnimatedVisibility(
         visible = isPinchingZoom,
         enter = fadeIn(),
@@ -359,7 +357,7 @@ fun CameraViewfinder(
         }
       }
 
-      // Tap-to-focus reticle + GCam vertical EV brightness slider
+      // MIUI Tap-to-focus circle + sun brightness vertical slider
       AnimatedVisibility(
         visible = focusPointNormalized != null,
         enter = fadeIn(),
@@ -367,7 +365,7 @@ fun CameraViewfinder(
         modifier = Modifier.fillMaxSize(),
       ) {
         focusPointNormalized?.let { (nx, ny) ->
-          val reticleSize = 68.dp
+          val reticleSize = 70.dp
           val reticlePx = with(LocalDensity.current) { reticleSize.toPx() }
           val reticleScale = remember { Animatable(1.32f) }
           LaunchedEffect(nx, ny) {
@@ -388,19 +386,12 @@ fun CameraViewfinder(
                 .size(reticleSize)
                 .scale(reticleScale.value)
             ) {
-              val stroke = 1.4.dp.toPx()
-              drawRoundRect(
+              val stroke = 1.5.dp.toPx()
+              drawCircle(
                 color = LeicaAmber,
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                radius = size.minDimension / 2f,
                 style = Stroke(width = stroke),
               )
-              val tick = 6.dp.toPx()
-              val cx = size.width / 2f
-              val cy = size.height / 2f
-              drawLine(LeicaAmber, Offset(cx, 0f), Offset(cx, tick), stroke)
-              drawLine(LeicaAmber, Offset(cx, size.height - tick), Offset(cx, size.height), stroke)
-              drawLine(LeicaAmber, Offset(0f, cy), Offset(tick, cy), stroke)
-              drawLine(LeicaAmber, Offset(size.width - tick, cy), Offset(size.width, cy), stroke)
             }
 
             if (mode != CameraMode.PRO) {
@@ -408,9 +399,9 @@ fun CameraViewfinder(
               val sliderHeightPx = with(LocalDensity.current) { 128.dp.toPx() }
               val placeOnLeft = xOff + reticlePx + sliderWidthPx + 24f > wPx
               val evX = if (placeOnLeft) {
-                (xOff - sliderWidthPx - 14f).roundToInt().coerceAtLeast(8)
+                (xOff - sliderWidthPx - 12f).roundToInt().coerceAtLeast(8)
               } else {
-                (xOff + reticlePx + 14f).roundToInt()
+                (xOff + reticlePx + 12f).roundToInt()
               }
               val evY = (yOff + reticlePx / 2f - sliderHeightPx / 2f)
                 .roundToInt()
@@ -428,7 +419,7 @@ fun CameraViewfinder(
                   .width(34.dp)
                   .height(128.dp)
                   .clip(RoundedCornerShape(17.dp))
-                  .background(Color(0x88101218))
+                  .background(Color(0x70000000))
                   .pointerInput(minStep, maxStep) {
                     detectVerticalDragGestures(
                       onDragStart = { dragNorm = latestNormEv },
@@ -448,23 +439,16 @@ fun CameraViewfinder(
               ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                   val trackX = size.width / 2f
-                  val topY = 16.dp.toPx()
+                  val topY = 18.dp.toPx()
                   val bottomY = size.height - 16.dp.toPx()
                   drawLine(
-                    color = PureWhite.copy(alpha = 0.28f),
+                    color = PureWhite.copy(alpha = 0.32f),
                     start = Offset(trackX, topY),
                     end = Offset(trackX, bottomY),
-                    strokeWidth = 2.dp.toPx(),
+                    strokeWidth = 1.6.dp.toPx(),
                     cap = StrokeCap.Round,
                   )
                   val thumbY = bottomY - normEv * (bottomY - topY)
-                  drawLine(
-                    color = LeicaAmber,
-                    start = Offset(trackX, (topY + bottomY) / 2f),
-                    end = Offset(trackX, thumbY),
-                    strokeWidth = 2.4.dp.toPx(),
-                    cap = StrokeCap.Round,
-                  )
                   drawCircle(
                     color = LeicaAmber,
                     radius = 5.dp.toPx(),
@@ -522,107 +506,134 @@ private fun applyCenterCropTransformIfChanged(
 }
 
 /**
- * Semantic Mask AGSL Bokeh Shader (Android 13+):
- * Reads pixel-level subject confidence from ML Kit segmentation mask, suppresses
- * foreground color bleeding at subject edges, and renders circular highlight bloom.
+ * 2-Pass Chained Separable Gaussian AGSL Bokeh Shader (17x17 = 289 dense taps, zero stippling/pixels)
+ * Pass 1 blurs horizontally along background pixels while shielding foreground pixels from leaking.
+ * Pass 2 blurs vertically across Pass 1 and blends foreground edges cleanly.
  */
-private const val PORTRAIT_BOKEH_MASKED_AGSL = """
+private const val PORTRAIT_BOKEH_MASKED_H_AGSL = """
 uniform shader content;
 uniform shader mask;
 uniform float blurRadius;
 
-half4 sampleTap(float2 coord, float2 off, float r, float centerBg, inout float wSum) {
-    float2 tapPos = coord + off * r;
-    half4 s = content.eval(tapPos);
-    float tapFg = float(mask.eval(tapPos).r);
-    float tapBg = 1.0 - smoothstep(0.28, 0.72, tapFg);
-    float leakGuard = mix(0.05, 1.0, tapBg);
-    half luma = dot(s.rgb, half3(0.299, 0.587, 0.114));
-    float bloom = 1.0 + float(luma) * float(luma) * 1.45 * centerBg;
-    float w = leakGuard * bloom;
-    wSum += w;
-    return s * w;
-}
-
 half4 main(float2 fragCoord) {
     half4 centerPx = content.eval(fragCoord);
-    if (blurRadius <= 0.5) {
-        return centerPx;
-    }
+    if (blurRadius <= 0.5) return centerPx;
     float fg = float(mask.eval(fragCoord).r);
-    float bg = 1.0 - smoothstep(0.28, 0.72, fg);
-    if (bg <= 0.02) {
-        return centerPx;
+    float bg = 1.0 - smoothstep(0.24, 0.76, fg);
+    if (bg <= 0.015) return centerPx;
+
+    float stepPx = max(0.8, (blurRadius * bg) / 8.0);
+    half4 acc = half4(0.0);
+    float wSum = 0.0;
+    for (int i = -8; i <= 8; i++) {
+        float fi = float(i);
+        float2 tapPos = fragCoord + float2(fi * stepPx, 0.0);
+        half4 s = content.eval(tapPos);
+        float tapBg = 1.0 - smoothstep(0.24, 0.76, float(mask.eval(tapPos).r));
+        float gauss = exp(-0.5 * (fi * fi) / 14.0);
+        float w = gauss * mix(0.04, 1.0, tapBg);
+        acc += s * w;
+        wSum += w;
     }
-    float r = blurRadius * bg;
-    half4 acc = centerPx;
-    float wSum = 1.0;
-    acc += sampleTap(fragCoord, float2( 0.35,  0.00), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2(-0.24,  0.34), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2( 0.04, -0.50), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2( 0.36,  0.47), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2(-0.65, -0.14), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2( 0.54, -0.49), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2(-0.18,  0.77), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2(-0.46, -0.71), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2( 0.89,  0.09), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2(-0.79,  0.48), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2( 0.31, -0.90), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2( 0.34,  0.94), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2(-0.94, -0.26), r, bg, wSum);
-    acc += sampleTap(fragCoord, float2( 0.72,  0.65), r, bg, wSum);
     return acc / max(wSum, 0.001);
 }
 """
 
-private const val PORTRAIT_BOKEH_FALLBACK_AGSL = """
+private const val PORTRAIT_BOKEH_MASKED_V_AGSL = """
+uniform shader content;
+uniform shader mask;
+uniform float blurRadius;
+
+half4 main(float2 fragCoord) {
+    half4 centerPx = content.eval(fragCoord);
+    if (blurRadius <= 0.5) return centerPx;
+    float fg = float(mask.eval(fragCoord).r);
+    float bg = 1.0 - smoothstep(0.24, 0.76, fg);
+    if (bg <= 0.015) return centerPx;
+
+    float stepPx = max(0.8, (blurRadius * bg) / 8.0);
+    half4 acc = half4(0.0);
+    float wSum = 0.0;
+    for (int i = -8; i <= 8; i++) {
+        float fi = float(i);
+        float2 tapPos = fragCoord + float2(0.0, fi * stepPx);
+        half4 s = content.eval(tapPos);
+        float tapBg = 1.0 - smoothstep(0.24, 0.76, float(mask.eval(tapPos).r));
+        float gauss = exp(-0.5 * (fi * fi) / 14.0);
+        half luma = dot(s.rgb, half3(0.299, 0.587, 0.114));
+        float bloom = 1.0 + float(luma) * float(luma) * 0.25 * bg;
+        float w = gauss * mix(0.04, 1.0, tapBg) * bloom;
+        acc += s * w;
+        wSum += w;
+    }
+    return acc / max(wSum, 0.001);
+}
+"""
+
+private const val PORTRAIT_BOKEH_FALLBACK_H_AGSL = """
 uniform shader content;
 uniform float2 resolution;
 uniform float2 focusCenter;
 uniform float2 focusRadius;
 uniform float blurRadius;
 
-half4 sampleTap(float2 coord, float2 off, float r, inout float wSum) {
-    half4 s = content.eval(coord + off * r);
-    half luma = dot(s.rgb, half3(0.299, 0.587, 0.114));
-    float w = 1.0 + float(luma) * float(luma) * 1.25;
-    wSum += w;
-    return s * w;
-}
-
 half4 main(float2 fragCoord) {
-    if (blurRadius <= 0.5) {
-        return content.eval(fragCoord);
-    }
+    half4 centerPx = content.eval(fragCoord);
+    if (blurRadius <= 0.5) return centerPx;
     float2 res = max(resolution, float2(1.0, 1.0));
     float2 uv = fragCoord / res;
-    float2 d = (uv - focusCenter) / max(focusRadius, float2(0.10, 0.10));
-    float dist = length(d);
-    float mask = smoothstep(0.75, 1.75, dist);
-    if (mask <= 0.02) {
-        return content.eval(fragCoord);
+    float dist = length((uv - focusCenter) / max(focusRadius, float2(0.10, 0.10)));
+    float bg = smoothstep(0.75, 1.75, dist);
+    if (bg <= 0.015) return centerPx;
+
+    float stepPx = max(0.8, (blurRadius * bg) / 8.0);
+    half4 acc = half4(0.0);
+    float wSum = 0.0;
+    for (int i = -8; i <= 8; i++) {
+        float fi = float(i);
+        half4 s = content.eval(fragCoord + float2(fi * stepPx, 0.0));
+        float w = exp(-0.5 * (fi * fi) / 14.0);
+        acc += s * w;
+        wSum += w;
     }
-    float r = blurRadius * mask;
-    half4 acc = content.eval(fragCoord);
-    float wSum = 1.0;
-    acc += sampleTap(fragCoord, float2( 0.35,  0.00), r, wSum);
-    acc += sampleTap(fragCoord, float2(-0.24,  0.34), r, wSum);
-    acc += sampleTap(fragCoord, float2( 0.04, -0.50), r, wSum);
-    acc += sampleTap(fragCoord, float2( 0.36,  0.47), r, wSum);
-    acc += sampleTap(fragCoord, float2(-0.65, -0.14), r, wSum);
-    acc += sampleTap(fragCoord, float2( 0.54, -0.49), r, wSum);
-    acc += sampleTap(fragCoord, float2(-0.18,  0.77), r, wSum);
-    acc += sampleTap(fragCoord, float2(-0.46, -0.71), r, wSum);
-    acc += sampleTap(fragCoord, float2( 0.89,  0.09), r, wSum);
-    acc += sampleTap(fragCoord, float2(-0.79,  0.48), r, wSum);
-    acc += sampleTap(fragCoord, float2( 0.31, -0.90), r, wSum);
-    acc += sampleTap(fragCoord, float2( 0.34,  0.94), r, wSum);
-    return acc / wSum;
+    return acc / max(wSum, 0.001);
 }
 """
 
-private var cachedMaskedShader: Any? = null
-private var cachedFallbackShader: Any? = null
+private const val PORTRAIT_BOKEH_FALLBACK_V_AGSL = """
+uniform shader content;
+uniform float2 resolution;
+uniform float2 focusCenter;
+uniform float2 focusRadius;
+uniform float blurRadius;
+
+half4 main(float2 fragCoord) {
+    half4 centerPx = content.eval(fragCoord);
+    if (blurRadius <= 0.5) return centerPx;
+    float2 res = max(resolution, float2(1.0, 1.0));
+    float2 uv = fragCoord / res;
+    float dist = length((uv - focusCenter) / max(focusRadius, float2(0.10, 0.10)));
+    float bg = smoothstep(0.75, 1.75, dist);
+    if (bg <= 0.015) return centerPx;
+
+    float stepPx = max(0.8, (blurRadius * bg) / 8.0);
+    half4 acc = half4(0.0);
+    float wSum = 0.0;
+    for (int i = -8; i <= 8; i++) {
+        float fi = float(i);
+        half4 s = content.eval(fragCoord + float2(0.0, fi * stepPx));
+        float w = exp(-0.5 * (fi * fi) / 14.0);
+        acc += s * w;
+        wSum += w;
+    }
+    return acc / max(wSum, 0.001);
+}
+"""
+
+private var cachedMaskedHShader: Any? = null
+private var cachedMaskedVShader: Any? = null
+private var cachedFallbackHShader: Any? = null
+private var cachedFallbackVShader: Any? = null
 private var bokehShaderFailed: Boolean = false
 
 private fun applyPortraitBokehEffect(
@@ -665,8 +676,11 @@ private fun applyPortraitBokehEffectApi33(
 ) {
   runCatching {
     if (maskBitmap != null && !maskBitmap.isRecycled && maskBitmap.width > 0 && maskBitmap.height > 0) {
-      val shader = (cachedMaskedShader as? RuntimeShader)
-        ?: RuntimeShader(PORTRAIT_BOKEH_MASKED_AGSL).also { cachedMaskedShader = it }
+      val shaderH = (cachedMaskedHShader as? RuntimeShader)
+        ?: RuntimeShader(PORTRAIT_BOKEH_MASKED_H_AGSL).also { cachedMaskedHShader = it }
+      val shaderV = (cachedMaskedVShader as? RuntimeShader)
+        ?: RuntimeShader(PORTRAIT_BOKEH_MASKED_V_AGSL).also { cachedMaskedVShader = it }
+
       val maskShader = BitmapShader(maskBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
       val vw = view.width.toFloat()
       val vh = view.height.toFloat()
@@ -681,17 +695,43 @@ private fun applyPortraitBokehEffectApi33(
         }
       }
       maskShader.setLocalMatrix(scaleMatrix)
-      shader.setInputShader("mask", maskShader)
-      shader.setFloatUniform("blurRadius", blurRadius.coerceIn(0f, 36f))
-      view.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
+
+      val clampedBlur = blurRadius.coerceIn(0f, 30f)
+      shaderH.setInputShader("mask", maskShader)
+      shaderH.setFloatUniform("blurRadius", clampedBlur)
+      shaderV.setInputShader("mask", maskShader)
+      shaderV.setFloatUniform("blurRadius", clampedBlur)
+
+      val passH = RenderEffect.createRuntimeShaderEffect(shaderH, "content")
+      val passV = RenderEffect.createRuntimeShaderEffect(shaderV, "content")
+      view.setRenderEffect(RenderEffect.createChainEffect(passV, passH))
     } else {
-      val shader = (cachedFallbackShader as? RuntimeShader)
-        ?: RuntimeShader(PORTRAIT_BOKEH_FALLBACK_AGSL).also { cachedFallbackShader = it }
-      shader.setFloatUniform("resolution", view.width.toFloat(), view.height.toFloat())
-      shader.setFloatUniform("focusCenter", subjectCenterX.coerceIn(0.1f, 0.9f), subjectCenterY.coerceIn(0.1f, 0.9f))
-      shader.setFloatUniform("focusRadius", subjectRadiusX.coerceIn(0.14f, 0.45f), subjectRadiusY.coerceIn(0.18f, 0.55f))
-      shader.setFloatUniform("blurRadius", blurRadius.coerceIn(0f, 36f))
-      view.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
+      val shaderH = (cachedFallbackHShader as? RuntimeShader)
+        ?: RuntimeShader(PORTRAIT_BOKEH_FALLBACK_H_AGSL).also { cachedFallbackHShader = it }
+      val shaderV = (cachedFallbackVShader as? RuntimeShader)
+        ?: RuntimeShader(PORTRAIT_BOKEH_FALLBACK_V_AGSL).also { cachedFallbackVShader = it }
+
+      val vw = view.width.toFloat()
+      val vh = view.height.toFloat()
+      val fx = subjectCenterX.coerceIn(0.1f, 0.9f)
+      val fy = subjectCenterY.coerceIn(0.1f, 0.9f)
+      val rx = subjectRadiusX.coerceIn(0.14f, 0.45f)
+      val ry = subjectRadiusY.coerceIn(0.18f, 0.55f)
+      val clampedBlur = blurRadius.coerceIn(0f, 30f)
+
+      shaderH.setFloatUniform("resolution", vw, vh)
+      shaderH.setFloatUniform("focusCenter", fx, fy)
+      shaderH.setFloatUniform("focusRadius", rx, ry)
+      shaderH.setFloatUniform("blurRadius", clampedBlur)
+
+      shaderV.setFloatUniform("resolution", vw, vh)
+      shaderV.setFloatUniform("focusCenter", fx, fy)
+      shaderV.setFloatUniform("focusRadius", rx, ry)
+      shaderV.setFloatUniform("blurRadius", clampedBlur)
+
+      val passH = RenderEffect.createRuntimeShaderEffect(shaderH, "content")
+      val passV = RenderEffect.createRuntimeShaderEffect(shaderV, "content")
+      view.setRenderEffect(RenderEffect.createChainEffect(passV, passH))
     }
   }.onFailure {
     bokehShaderFailed = true

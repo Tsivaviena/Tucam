@@ -40,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -167,10 +168,11 @@ fun CameraScreen(
         val effectiveMinZoom = zoomBounds.start
         val effectiveMaxZoom = zoomBounds.endInclusive
         val canZoom = uiState.mode != CameraMode.PRO &&
+          uiState.mode != CameraMode.MP_108 &&
+          uiState.mode != CameraMode.MACRO &&
           uiState.selectedLens != TucanaLens.SELFIE &&
           uiState.selectedLens != TucanaLens.MACRO
 
-        // 1. Live Camera Viewfinder with Semantic Portrait Bokeh & Frame Watchdog
         CameraViewfinder(
           aspectRatio = uiState.aspectRatio,
           mode = uiState.mode,
@@ -199,17 +201,15 @@ fun CameraScreen(
           },
         )
 
-        // 2. Subtle Shutter Capture Flash Feedback
         AnimatedVisibility(
           visible = uiState.isCapturing,
-          enter = fadeIn(tween(60)),
-          exit = fadeOut(tween(180)),
+          enter = fadeIn(tween(55)),
+          exit = fadeOut(tween(160)),
           modifier = Modifier.fillMaxSize(),
         ) {
-          Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+          Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
         }
 
-        // 3. Countdown Overlay
         AnimatedVisibility(
           visible = uiState.countdownRemaining > 0,
           enter = fadeIn(),
@@ -224,19 +224,16 @@ fun CameraScreen(
           )
         }
 
-        // 4. Top Transparent Control Bar
         TopCameraBar(
           state = uiState,
           onFlashClick = viewModel::cycleFlash,
           onHdrClick = viewModel::cycleHdr,
           onTimerClick = viewModel::cycleTimer,
           onRatioClick = viewModel::cycleAspectRatio,
-          on108MpClick = viewModel::toggle108Mp,
           onSettingsClick = { viewModel.setSettingsOpen(true) },
           modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // 5. Bottom Deck: PRO Sliders + Portrait Aperture + Lens Selector + Mode Carousel + Shutter
         Column(
           modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
           horizontalAlignment = Alignment.CenterHorizontally,
@@ -270,7 +267,11 @@ fun CameraScreen(
             )
           }
 
-          if (!uiState.isRecording && uiState.selectedLens != TucanaLens.SELFIE) {
+          if (!uiState.isRecording &&
+            uiState.selectedLens != TucanaLens.SELFIE &&
+            uiState.mode != CameraMode.MP_108 &&
+            uiState.mode != CameraMode.MACRO
+          ) {
             LensSelectorAndDial(
               mode = uiState.mode,
               selectedLens = uiState.selectedLens,
@@ -284,7 +285,7 @@ fun CameraScreen(
                 viewModel.updateZoomRatio(zoom, dragging = dragging, openWheel = openWheel)
               },
               onCloseWheel = { viewModel.setZoomWheelOpen(false) },
-              modifier = Modifier.padding(bottom = 4.dp),
+              modifier = Modifier.padding(bottom = 6.dp),
             )
           }
 
@@ -309,7 +310,6 @@ fun CameraScreen(
           )
         }
 
-        // 6. Clean Settings Modal Sheet (Theme + Output Format + Video Quality)
         if (uiState.isSettingsOpen) {
           SettingsSheet(
             state = uiState,
@@ -419,9 +419,9 @@ private fun PortraitApertureBar(
     modifier = modifier
       .clip(RoundedCornerShape(22.dp))
       .background(Color(0x99101218))
-      .padding(horizontal = 10.dp, vertical = 5.dp)
+      .padding(horizontal = 10.dp, vertical = 4.dp)
       .testTag("portrait_aperture_bar"),
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Icon(
@@ -435,6 +435,7 @@ private fun PortraitApertureBar(
       val active = kotlin.math.abs(currentFNumber - stop) < 0.15f
       Box(
         modifier = Modifier
+          .minimumInteractiveComponentSize()
           .clip(RoundedCornerShape(12.dp))
           .background(if (active) LeicaAmber else Color.White.copy(alpha = 0.12f))
           .clickable { onSelectFNumber(stop) }

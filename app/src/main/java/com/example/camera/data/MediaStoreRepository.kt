@@ -6,8 +6,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
+import android.graphics.YuvImage
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.DngCreator
 import android.hardware.camera2.TotalCaptureResult
@@ -38,6 +40,90 @@ class MediaStoreRepository(private val context: Context) {
 
   fun createTimestampName(prefix: String = "IMG"): String = "${prefix}_${dateFmt.format(Date())}"
 
+  fun saveYuvAsJpeg(
+    yuvImage: Image,
+    orientationDegrees: Int,
+    baseName: String = createTimestampName("IMG_108MP"),
+  ): Uri? {
+    val width = yuvImage.width
+    val height = yuvImage.height
+    val planes = yuvImage.planes
+    if (planes.size < 3 || width < 2 || height < 2) return null
+
+    val ySize = width * height
+    val nv21 = ByteArray(ySize + ySize / 2)
+    val yBuf = planes[0].buffer.duplicate().apply { rewind() }
+    val uBuf = planes[1].buffer.duplicate().apply { rewind() }
+    val vBuf = planes[2].buffer.duplicate().apply { rewind() }
+
+    val nativeOk = TurboNativeBridge.yuv420ToNv21(
+      yPlane = yBuf,
+      uPlane = uBuf,
+      vPlane = vBuf,
+      width = width,
+      height = height,
+      yRowStride = planes[0].rowStride,
+      yPixelStride = planes[0].pixelStride,
+      uRowStride = planes[1].rowStride,
+      uPixelStride = planes[1].pixelStride,
+      vRowStride = planes[2].rowStride,
+      vPixelStride = planes[2].pixelStride,
+      outNv21 = nv21,
+    )
+
+    if (!nativeOk) {
+      kotlinYuv420ToNv21(yuvImage, nv21)
+    }
+
+    val outStream = ByteArrayOutputStream(width * height / 4)
+    val compressed = YuvImage(nv21, ImageFormat.NV21, width, height, null)
+      .compressToJpeg(Rect(0, 0, width, height), 96, outStream)
+    if (!compressed) return null
+
+    val jpegBytes = outStream.toByteArray()
+    val exifOrientation = toExifOrientation(orientationDegrees)
+    return writeJpegToMediaStore(
+      bytes = jpegBytes,
+      baseName = baseName,
+      exifSnapshot = ExifSnapshot(orientation = exifOrientation, tags = emptyMap()),
+    )
+  }
+
+  private fun kotlinYuv420ToNv21(image: Image, out: ByteArray) {
+    val w = image.width
+    val h = image.height
+    val planes = image.planes
+    val yBuf = planes[0].buffer.duplicate().apply { rewind() }
+    val yRowStride = planes[0].rowStride
+    val yPixelStride = planes[0].pixelStride
+    var pos = 0
+    if (yPixelStride == 1 && yRowStride == w) {
+      yBuf.get(out, 0, w * h)
+      pos = w * h
+    } else {
+      for (r in 0 until h) {
+        val start = r * yRowStride
+        for (c in 0 until w) {
+          out[pos++] = yBuf.get(start + c * yPixelStride)
+        }
+      }
+    }
+    val uBuf = planes[1].buffer.duplicate().apply { rewind() }
+    val vBuf = planes[2].buffer.duplicate().apply { rewind() }
+    val uRowStride = planes[1].rowStride
+    val vRowStride = planes[2].rowStride
+    val uPixelStride = planes[1].pixelStride
+    val vPixelStride = planes[2].pixelStride
+    for (r in 0 until h / 2) {
+      for (c in 0 until w / 2) {
+        if (pos + 1 < out.size) {
+          out[pos++] = vBuf.get(r * vRowStride + c * vPixelStride)
+          out[pos++] = uBuf.get(r * uRowStride + c * uPixelStride)
+        }
+      }
+    }
+  }
+
   fun saveJpeg(
     bytes: ByteArray,
     baseName: String = createTimestampName("IMG"),
@@ -63,7 +149,22 @@ class MediaStoreRepository(private val context: Context) {
       ProcessResult(bytes = bytes, normalizedToUpright = false)
     }
 
-    val finalBytes = processed.bytes
+    val adjustedExif = if (exifSnapshot != null) {
+      if (processed.normalizedToUpright) {
+        exifSnapshot.copy(orientation = ExifInterface.ORIENTATION_NORMAL)
+      } else {
+        exifSnapshot
+      }
+    } else null
+
+    return writeJpegToMediaStore(processed.bytes, baseName, adjustedExif)
+  }
+
+  private fun writeJpegToMediaStore(
+    bytes: ByteArray,
+    baseName: String,
+    exifSnapshot: ExifSnapshot?,
+  ): Uri? {
     val resolver = context.contentResolver
     val values = ContentValues().apply {
       put(MediaStore.Images.Media.DISPLAY_NAME, "$baseName.jpg")
@@ -77,7 +178,7 @@ class MediaStoreRepository(private val context: Context) {
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
     return try {
       resolver.openOutputStream(uri)?.use { stream ->
-        stream.write(finalBytes)
+        stream.write(bytes)
       } ?: run {
         resolver.delete(uri, null, null)
         return null
@@ -85,12 +186,7 @@ class MediaStoreRepository(private val context: Context) {
       if (exifSnapshot != null) {
         runCatching {
           resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-            val adjusted = if (processed.normalizedToUpright) {
-              exifSnapshot.copy(orientation = ExifInterface.ORIENTATION_NORMAL)
-            } else {
-              exifSnapshot
-            }
-            writeExifSnapshot(pfd.fileDescriptor, adjusted)
+            writeExifSnapshot(pfd.fileDescriptor, exifSnapshot)
           }
         }
       }
@@ -270,8 +366,7 @@ class MediaStoreRepository(private val context: Context) {
     segmentationProcessor: PortraitSegmentationProcessor?,
   ): Bitmap {
     val strength = (5.4f / config.fNumber.coerceIn(1.4f, 16f)).coerceIn(0.25f, 3.85f)
-    val blurRadiusSmall = (strength * 10.0f).roundToInt().coerceIn(3, 36)
-    if (blurRadiusSmall <= 2) return uprightBitmap
+    if (strength <= 0.25f) return uprightBitmap
 
     return runCatching {
       val stillMask = segmentationProcessor?.segmentStillBitmap(uprightBitmap)
@@ -284,9 +379,8 @@ class MediaStoreRepository(private val context: Context) {
         maskH = stillMask.height
         maskFloats = stillMask.confidence
       } else {
-        // Fallback when subject is a non-person object: clean focal-plane depth mask around focus point
-        maskW = 128
-        maskH = 128
+        maskW = 256
+        maskH = 256
         maskFloats = FloatArray(maskW * maskH)
         val cx = config.subjectCenterX.coerceIn(0.1f, 0.9f)
         val cy = config.subjectCenterY.coerceIn(0.1f, 0.9f)
@@ -299,31 +393,33 @@ class MediaStoreRepository(private val context: Context) {
             val dx = (u - cx) / rx
             val dy = (v - cy) / ry
             val d = sqrt(dx * dx + dy * dy)
-            val t = ((d - 0.62f) / 1.02f).coerceIn(0f, 1f)
+            val t = ((d - 0.62f) / 1.05f).coerceIn(0f, 1f)
             val smooth = t * t * (3f - 2f * t)
             maskFloats[y * maskW + x] = (1f - smooth).coerceIn(0f, 1f)
           }
         }
       }
 
-      // Build creamy downscaled background blur (~640px long edge for rich DSLR optical radius & speed)
+      // High-res 1280px blur plane + 4-pass floating-point Gaussian in libtucana_turbo.so = zero pixelation
       val maxDim = max(uprightBitmap.width, uprightBitmap.height)
-      val dsFactor = max(3, maxDim / 640)
-      val smallW = (uprightBitmap.width / dsFactor).coerceAtLeast(96)
-      val smallH = (uprightBitmap.height / dsFactor).coerceAtLeast(96)
-      val smallBlur = Bitmap.createScaledBitmap(uprightBitmap, smallW, smallH, true)
+      val dsFactor = max(2, maxDim / 1280)
+      val blurW = (uprightBitmap.width / dsFactor).coerceAtLeast(192)
+      val blurH = (uprightBitmap.height / dsFactor).coerceAtLeast(192)
+      val blurRadiusPx = (strength * 15.0f).roundToInt().coerceIn(5, 68)
+
+      val workBlur = Bitmap.createScaledBitmap(uprightBitmap, blurW, blurH, true)
         .let { bmp ->
           if (bmp.config == Bitmap.Config.ARGB_8888 && bmp.isMutable) bmp
           else bmp.copy(Bitmap.Config.ARGB_8888, true).also { bmp.recycle() }
         }
 
-      val nativeBlurred = TurboNativeBridge.blurBitmapRgba(smallBlur, blurRadiusSmall, passes = 3)
+      val nativeBlurred = TurboNativeBridge.blurBitmapRgba(workBlur, blurRadiusPx, passes = 4)
       if (!nativeBlurred) {
-        kotlinBoxBlurInPlace(smallBlur, blurRadiusSmall)
+        kotlinBoxBlurInPlace(workBlur, blurRadiusPx)
       }
 
-      val fullBlur = Bitmap.createScaledBitmap(smallBlur, uprightBitmap.width, uprightBitmap.height, true)
-      smallBlur.recycle()
+      val fullBlur = Bitmap.createScaledBitmap(workBlur, uprightBitmap.width, uprightBitmap.height, true)
+      workBlur.recycle()
 
       val mutableSharp = if (uprightBitmap.config == Bitmap.Config.ARGB_8888 && uprightBitmap.isMutable) {
         uprightBitmap
@@ -352,10 +448,10 @@ class MediaStoreRepository(private val context: Context) {
     val pixels = IntArray(w * h)
     val tmp = IntArray(w * h)
     bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-    val r = radius.coerceIn(2, 24)
+    val r = radius.coerceIn(2, 32)
     val div = r * 2 + 1
 
-    repeat(2) {
+    repeat(3) {
       for (y in 0 until h) {
         val rowOff = y * w
         var sumR = 0
@@ -438,9 +534,9 @@ class MediaStoreRepository(private val context: Context) {
         val m01 = mask[y1 * maskW + x0]
         val m11 = mask[y1 * maskW + x1]
         val conf = (m00 + (m10 - m00) * tx) + ((m01 + (m11 - m01) * tx) - (m00 + (m10 - m00) * tx)) * ty
-        val t = ((conf - 0.28f) / 0.44f).coerceIn(0f, 1f)
+        val t = ((conf - 0.24f) / 0.52f).coerceIn(0f, 1f)
         val fg = t * t * (3f - 2f * t)
-        if (fg >= 0.995f) continue
+        if (fg >= 0.996f) continue
 
         val s = rowSharp[x]
         val b = rowBlur[x]

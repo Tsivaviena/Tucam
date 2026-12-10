@@ -74,7 +74,7 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun computeUiZoomBoundsReturns50xForSatBokehAndTele5x() {
+  fun computeUiZoomBoundsReturns50xForSatBokehUwAndTele5x() {
     val helper = com.example.camera.engine.CameraCharacteristicsHelper
     val baseCaps = SensorCapabilities(
       zoomRange = 1.0f..10.0f,
@@ -89,17 +89,41 @@ class ExampleUnitTest {
     assertEquals(0.6f, bokehBounds.start, 0.001f)
     assertEquals(50.0f, bokehBounds.endInclusive, 0.001f)
 
+    val uwBounds = helper.computeUiZoomBounds("3", baseCaps.copy(activeCameraId = "3", zoomRange = 1.0f..10f))
+    assertEquals(0.6f, uwBounds.start, 0.001f)
+    assertEquals(50.0f, uwBounds.endInclusive, 0.001f)
+
     val tele5xBounds = helper.computeUiZoomBounds("5", baseCaps.copy(activeCameraId = "5", zoomRange = 1.0f..10f))
     assertEquals(5.0f, tele5xBounds.start, 0.001f)
     assertEquals(50.0f, tele5xBounds.endInclusive, 0.001f)
 
     val mainBounds = helper.computeUiZoomBounds("0", baseCaps.copy(activeCameraId = "0", zoomRange = 1.0f..10f))
-    assertEquals(1.0f, mainBounds.start, 0.001f)
+    assertEquals(0.6f, mainBounds.start, 0.001f)
     assertEquals(50.0f, mainBounds.endInclusive, 0.001f)
 
     val mainIsolated = helper.computeUiZoomBounds("0", SensorCapabilities(activeCameraId = "0", zoomRange = 1.0f..10f, availableIds = listOf("0", "1")))
     assertEquals(1.0f, mainIsolated.start, 0.001f)
     assertEquals(10.0f, mainIsolated.endInclusive, 0.001f)
+  }
+
+  @Test
+  fun miuiModesInclude108MpAndMacroAndCleanRawLabel() {
+    assertEquals(
+      listOf(
+        CameraMode.PRO,
+        CameraMode.VIDEO,
+        CameraMode.PHOTO,
+        CameraMode.PORTRAIT,
+        CameraMode.NIGHT,
+        CameraMode.MP_108,
+        CameraMode.MACRO,
+      ),
+      CameraMode.entries,
+    )
+    assertEquals("RAW", ProOutputFormat.RAW_DNG.label)
+    assertTrue(CameraUiState(mode = CameraMode.MP_108).is108MpActive)
+    assertTrue(CameraUiState(mode = CameraMode.PHOTO, is108MpEnabled = true).is108MpActive)
+    assertFalse(CameraUiState(mode = CameraMode.PHOTO, is108MpEnabled = false).is108MpActive)
   }
 
   @Test
@@ -114,4 +138,3 @@ class ExampleUnitTest {
     assertEquals(30, entries[2].targetFps)
   }
 }
-

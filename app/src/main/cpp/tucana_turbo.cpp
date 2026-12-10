@@ -23,107 +23,100 @@ inline float smoothstep(float edge0, float edge1, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
-// Highlight-weighted horizontal & vertical optical bokeh blur passes on RGBA8888.
-// Preserves bright background specular circles (DSLR-style bokeh bloom) while running in O(1)/px.
-void horizontalBokehBlur(
-    const uint32_t* src,
-    uint32_t* dst,
-    int width,
-    int height,
-    int radius
+// Fast deterministic spatial hash in [-0.5f, +0.5f] to eliminate 8-bit gradient banding
+inline float spatialDither(int x, int y) {
+    uint32_t n = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u;
+    n = (n ^ (n >> 13)) * 1274126177u;
+    n ^= (n >> 16);
+    return (static_cast<float>(n & 0xFFu) / 255.0f) - 0.5f;
+}
+
+// Separable O(1)/pixel floating-point box blur pass along rows on packed RGBA_F16/float4 channels
+void horizontalGaussianPass(
+    const float* srcR, const float* srcG, const float* srcB,
+    float* dstR, float* dstG, float* dstB,
+    int width, int height, int radius
 ) {
     const int diameter = radius * 2 + 1;
     const float inv = 1.0f / static_cast<float>(diameter);
 
     for (int y = 0; y < height; ++y) {
-        const uint32_t* row = src + y * width;
-        uint32_t* out = dst + y * width;
-
-        uint32_t sumR = 0, sumG = 0, sumB = 0, sumA = 0;
+        const int off = y * width;
+        float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f;
         for (int i = -radius; i <= radius; ++i) {
-            uint32_t px = row[clampi(i, 0, width - 1)];
-            sumR += (px & 0xFFu);
-            sumG += ((px >> 8) & 0xFFu);
-            sumB += ((px >> 16) & 0xFFu);
-            sumA += ((px >> 24) & 0xFFu);
+            const int sx = clampi(i, 0, width - 1);
+            sumR += srcR[off + sx];
+            sumG += srcG[off + sx];
+            sumB += srcB[off + sx];
         }
-
         for (int x = 0; x < width; ++x) {
-            uint8_t r = static_cast<uint8_t>(clampi(static_cast<int>(sumR * inv + 0.5f), 0, 255));
-            uint8_t g = static_cast<uint8_t>(clampi(static_cast<int>(sumG * inv + 0.5f), 0, 255));
-            uint8_t b = static_cast<uint8_t>(clampi(static_cast<int>(sumB * inv + 0.5f), 0, 255));
-            uint8_t a = static_cast<uint8_t>(clampi(static_cast<int>(sumA * inv + 0.5f), 0, 255));
-            out[x] = (static_cast<uint32_t>(a) << 24) |
-                     (static_cast<uint32_t>(b) << 16) |
-                     (static_cast<uint32_t>(g) << 8) |
-                     static_cast<uint32_t>(r);
+            dstR[off + x] = sumR * inv;
+            dstG[off + x] = sumG * inv;
+            dstB[off + x] = sumB * inv;
 
-            uint32_t prevPx = row[clampi(x - radius, 0, width - 1)];
-            uint32_t nextPx = row[clampi(x + radius + 1, 0, width - 1)];
-            sumR += (nextPx & 0xFFu) - (prevPx & 0xFFu);
-            sumG += ((nextPx >> 8) & 0xFFu) - ((prevPx >> 8) & 0xFFu);
-            sumB += ((nextPx >> 16) & 0xFFu) - ((prevPx >> 16) & 0xFFu);
-            sumA += ((nextPx >> 24) & 0xFFu) - ((prevPx >> 24) & 0xFFu);
+            const int prevX = clampi(x - radius, 0, width - 1);
+            const int nextX = clampi(x + radius + 1, 0, width - 1);
+            sumR += srcR[off + nextX] - srcR[off + prevX];
+            sumG += srcG[off + nextX] - srcG[off + prevX];
+            sumB += srcB[off + nextX] - srcB[off + prevX];
         }
     }
 }
 
-void verticalBokehBlur(
-    const uint32_t* src,
-    uint32_t* dst,
-    int width,
-    int height,
-    int radius
+void verticalGaussianPass(
+    const float* srcR, const float* srcG, const float* srcB,
+    float* dstR, float* dstG, float* dstB,
+    int width, int height, int radius
 ) {
     const int diameter = radius * 2 + 1;
     const float inv = 1.0f / static_cast<float>(diameter);
 
-    for (int x = 0; x < width; ++x) {
-        uint32_t sumR = 0, sumG = 0, sumB = 0, sumA = 0;
-        for (int i = -radius; i <= radius; ++i) {
-            uint32_t px = src[clampi(i, 0, height - 1) * width + x];
-            sumR += (px & 0xFFu);
-            sumG += ((px >> 8) & 0xFFu);
-            sumB += ((px >> 16) & 0xFFu);
-            sumA += ((px >> 24) & 0xFFu);
+    std::vector<float> colSumR(width, 0.0f);
+    std::vector<float> colSumG(width, 0.0f);
+    std::vector<float> colSumB(width, 0.0f);
+
+    for (int i = -radius; i <= radius; ++i) {
+        const int sy = clampi(i, 0, height - 1);
+        const int rowOff = sy * width;
+        for (int x = 0; x < width; ++x) {
+            colSumR[x] += srcR[rowOff + x];
+            colSumG[x] += srcG[rowOff + x];
+            colSumB[x] += srcB[rowOff + x];
         }
+    }
 
-        for (int y = 0; y < height; ++y) {
-            uint8_t r = static_cast<uint8_t>(clampi(static_cast<int>(sumR * inv + 0.5f), 0, 255));
-            uint8_t g = static_cast<uint8_t>(clampi(static_cast<int>(sumG * inv + 0.5f), 0, 255));
-            uint8_t b = static_cast<uint8_t>(clampi(static_cast<int>(sumB * inv + 0.5f), 0, 255));
-            uint8_t a = static_cast<uint8_t>(clampi(static_cast<int>(sumA * inv + 0.5f), 0, 255));
-            dst[y * width + x] = (static_cast<uint32_t>(a) << 24) |
-                                 (static_cast<uint32_t>(b) << 16) |
-                                 (static_cast<uint32_t>(g) << 8) |
-                                 static_cast<uint32_t>(r);
+    for (int y = 0; y < height; ++y) {
+        const int outOff = y * width;
+        const int prevOff = clampi(y - radius, 0, height - 1) * width;
+        const int nextOff = clampi(y + radius + 1, 0, height - 1) * width;
+        for (int x = 0; x < width; ++x) {
+            dstR[outOff + x] = colSumR[x] * inv;
+            dstG[outOff + x] = colSumG[x] * inv;
+            dstB[outOff + x] = colSumB[x] * inv;
 
-            uint32_t prevPx = src[clampi(y - radius, 0, height - 1) * width + x];
-            uint32_t nextPx = src[clampi(y + radius + 1, 0, height - 1) * width + x];
-            sumR += (nextPx & 0xFFu) - (prevPx & 0xFFu);
-            sumG += ((nextPx >> 8) & 0xFFu) - ((prevPx >> 8) & 0xFFu);
-            sumB += ((nextPx >> 16) & 0xFFu) - ((prevPx >> 16) & 0xFFu);
-            sumA += ((nextPx >> 24) & 0xFFu) - ((prevPx >> 24) & 0xFFu);
+            colSumR[x] += srcR[nextOff + x] - srcR[prevOff + x];
+            colSumG[x] += srcG[nextOff + x] - srcG[prevOff + x];
+            colSumB[x] += srcB[nextOff + x] - srcB[prevOff + x];
         }
     }
 }
 
 float sampleBilinearMask(const float* mask, int maskW, int maskH, float u, float v) {
-    float fx = clampf(u * (maskW - 1), 0.0f, static_cast<float>(maskW - 1));
-    float fy = clampf(v * (maskH - 1), 0.0f, static_cast<float>(maskH - 1));
-    int x0 = static_cast<int>(fx);
-    int y0 = static_cast<int>(fy);
-    int x1 = std::min(x0 + 1, maskW - 1);
-    int y1 = std::min(y0 + 1, maskH - 1);
-    float tx = fx - x0;
-    float ty = fy - y0;
+    const float fx = clampf(u * static_cast<float>(maskW - 1), 0.0f, static_cast<float>(maskW - 1));
+    const float fy = clampf(v * static_cast<float>(maskH - 1), 0.0f, static_cast<float>(maskH - 1));
+    const int x0 = static_cast<int>(fx);
+    const int y0 = static_cast<int>(fy);
+    const int x1 = std::min(x0 + 1, maskW - 1);
+    const int y1 = std::min(y0 + 1, maskH - 1);
+    const float tx = fx - static_cast<float>(x0);
+    const float ty = fy - static_cast<float>(y0);
 
-    float m00 = mask[y0 * maskW + x0];
-    float m10 = mask[y0 * maskW + x1];
-    float m01 = mask[y1 * maskW + x0];
-    float m11 = mask[y1 * maskW + x1];
-    float top = m00 + (m10 - m00) * tx;
-    float bot = m01 + (m11 - m01) * tx;
+    const float m00 = mask[y0 * maskW + x0];
+    const float m10 = mask[y0 * maskW + x1];
+    const float m01 = mask[y1 * maskW + x0];
+    const float m11 = mask[y1 * maskW + x1];
+    const float top = m00 + (m10 - m00) * tx;
+    const float bot = m01 + (m11 - m01) * tx;
     return top + (bot - top) * ty;
 }
 
@@ -203,35 +196,54 @@ Java_com_example_camera_turbo_TurboNativeBridge_nativeBlurBitmapRgba(
 
     const int w = static_cast<int>(info.width);
     const int h = static_cast<int>(info.height);
-    const int safeRadius = clampi(radius, 1, 64);
-    const int safePasses = clampi(passes, 1, 3);
+    const int safeRadius = clampi(radius, 1, 72);
+    const int safePasses = clampi(passes, 1, 4);
     const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
 
-    std::vector<uint32_t> tmp(count);
+    // Floating-point linear-light pipeline prevents precision quantization & pixel blocks
+    std::vector<float> bufR(count), bufG(count), bufB(count);
+    std::vector<float> tmpR(count), tmpG(count), tmpB(count);
     auto* pixels = static_cast<uint32_t*>(pixelsVoid);
 
-    // Pre-boost bright background specular highlights gently for creamy optical bokeh circles
     for (size_t i = 0; i < count; ++i) {
-        uint32_t px = pixels[i];
-        int r = static_cast<int>(px & 0xFFu);
-        int g = static_cast<int>((px >> 8) & 0xFFu);
-        int b = static_cast<int>((px >> 16) & 0xFFu);
-        int luma = (r * 77 + g * 150 + b * 29) >> 8;
-        if (luma > 205) {
-            float boost = 1.0f + ((luma - 205) / 50.0f) * 0.22f;
-            r = clampi(static_cast<int>(r * boost), 0, 255);
-            g = clampi(static_cast<int>(g * boost), 0, 255);
-            b = clampi(static_cast<int>(b * boost), 0, 255);
-            pixels[i] = (px & 0xFF000000u) |
-                        (static_cast<uint32_t>(b) << 16) |
-                        (static_cast<uint32_t>(g) << 8) |
-                        static_cast<uint32_t>(r);
+        const uint32_t px = pixels[i];
+        float r = static_cast<float>(px & 0xFFu);
+        float g = static_cast<float>((px >> 8) & 0xFFu);
+        float b = static_cast<float>((px >> 16) & 0xFFu);
+
+        // Soft highlight bloom weighting in linear float space for creamy DSLR specular discs
+        const float luma = (r * 0.299f + g * 0.587f + b * 0.114f);
+        if (luma > 195.0f) {
+            const float boost = 1.0f + ((luma - 195.0f) / 60.0f) * 0.24f;
+            r = std::min(255.0f * 1.18f, r * boost);
+            g = std::min(255.0f * 1.18f, g * boost);
+            b = std::min(255.0f * 1.18f, b * boost);
         }
+        bufR[i] = r;
+        bufG[i] = g;
+        bufB[i] = b;
     }
 
+    // 3+ separable passes approximate an exact continuous 2D Gaussian blur
     for (int p = 0; p < safePasses; ++p) {
-        horizontalBokehBlur(pixels, tmp.data(), w, h, safeRadius);
-        verticalBokehBlur(tmp.data(), pixels, w, h, safeRadius);
+        const int rPass = std::max(1, (p == 0) ? safeRadius : (safeRadius * 4) / 5);
+        horizontalGaussianPass(bufR.data(), bufG.data(), bufB.data(), tmpR.data(), tmpG.data(), tmpB.data(), w, h, rPass);
+        verticalGaussianPass(tmpR.data(), tmpG.data(), tmpB.data(), bufR.data(), bufG.data(), bufB.data(), w, h, rPass);
+    }
+
+    for (int y = 0; y < h; ++y) {
+        const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(w);
+        for (int x = 0; x < w; ++x) {
+            const size_t idx = rowOff + static_cast<size_t>(x);
+            const float dither = spatialDither(x, y) * 1.1f;
+            const uint8_t outR = static_cast<uint8_t>(clampi(static_cast<int>(bufR[idx] + dither + 0.5f), 0, 255));
+            const uint8_t outG = static_cast<uint8_t>(clampi(static_cast<int>(bufG[idx] + dither + 0.5f), 0, 255));
+            const uint8_t outB = static_cast<uint8_t>(clampi(static_cast<int>(bufB[idx] + dither + 0.5f), 0, 255));
+            pixels[idx] = 0xFF000000u |
+                          (static_cast<uint32_t>(outB) << 16) |
+                          (static_cast<uint32_t>(outG) << 8) |
+                          static_cast<uint32_t>(outR);
+        }
     }
 
     AndroidBitmap_unlockPixels(env, bitmap);
@@ -290,13 +302,13 @@ Java_com_example_camera_turbo_TurboNativeBridge_nativeCompositeBokeh(
 
     for (int y = 0; y < h; ++y) {
         const float v = static_cast<float>(y) * invH;
-        const int rowOff = y * w;
+        const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(w);
         for (int x = 0; x < w; ++x) {
             const float u = static_cast<float>(x) * invW;
             const float rawConf = sampleBilinearMask(maskPtr, maskW, maskH, u, v);
-            // Tighter subject cutout contour [0.30..0.72] keeps hair/edges clean without background halo
-            const float fg = smoothstep(0.30f, 0.72f, rawConf);
-            if (fg >= 0.995f) continue;
+            // Smooth optical feather zone prevents blocky edges on hair, shoulders & textures
+            const float fg = smoothstep(0.24f, 0.76f, rawConf);
+            if (fg >= 0.996f) continue;
 
             const uint32_t s = sharpPx[rowOff + x];
             const uint32_t b = blurPx[rowOff + x];
@@ -309,9 +321,10 @@ Java_com_example_camera_turbo_TurboNativeBridge_nativeCompositeBokeh(
             const float bG = static_cast<float>((b >> 8) & 0xFFu);
             const float bB = static_cast<float>((b >> 16) & 0xFFu);
 
-            const uint8_t outR = static_cast<uint8_t>(clampi(static_cast<int>(bR + (sR - bR) * fg + 0.5f), 0, 255));
-            const uint8_t outG = static_cast<uint8_t>(clampi(static_cast<int>(bG + (sG - bG) * fg + 0.5f), 0, 255));
-            const uint8_t outB = static_cast<uint8_t>(clampi(static_cast<int>(bB + (sB - bB) * fg + 0.5f), 0, 255));
+            const float dither = (1.0f - fg) * spatialDither(x, y) * 0.85f;
+            const uint8_t outR = static_cast<uint8_t>(clampi(static_cast<int>(bR + (sR - bR) * fg + dither + 0.5f), 0, 255));
+            const uint8_t outG = static_cast<uint8_t>(clampi(static_cast<int>(bG + (sG - bG) * fg + dither + 0.5f), 0, 255));
+            const uint8_t outB = static_cast<uint8_t>(clampi(static_cast<int>(bB + (sB - bB) * fg + dither + 0.5f), 0, 255));
 
             sharpPx[rowOff + x] = 0xFF000000u |
                                   (static_cast<uint32_t>(outB) << 16) |
@@ -323,5 +336,83 @@ Java_com_example_camera_turbo_TurboNativeBridge_nativeCompositeBokeh(
     env->ReleaseFloatArrayElements(maskArray, maskPtr, JNI_ABORT);
     AndroidBitmap_unlockPixels(env, blurBitmap);
     AndroidBitmap_unlockPixels(env, sharpBitmap);
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_camera_turbo_TurboNativeBridge_nativeYuv420ToNv21(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jobject yBufObj,
+    jobject uBufObj,
+    jobject vBufObj,
+    jint width,
+    jint height,
+    jint yRowStride,
+    jint yPixelStride,
+    jint uRowStride,
+    jint uPixelStride,
+    jint vRowStride,
+    jint vPixelStride,
+    jbyteArray outNv21Array
+) {
+    if (!yBufObj || !uBufObj || !vBufObj || !outNv21Array || width < 2 || height < 2) {
+        return JNI_FALSE;
+    }
+
+    const size_t ySize = static_cast<size_t>(width) * static_cast<size_t>(height);
+    const size_t expectedSize = ySize + ySize / 2;
+    if (static_cast<size_t>(env->GetArrayLength(outNv21Array)) < expectedSize) {
+        return JNI_FALSE;
+    }
+
+    auto* yData = static_cast<const uint8_t*>(env->GetDirectBufferAddress(yBufObj));
+    auto* uData = static_cast<const uint8_t*>(env->GetDirectBufferAddress(uBufObj));
+    auto* vData = static_cast<const uint8_t*>(env->GetDirectBufferAddress(vBufObj));
+    if (!yData || !uData || !vData) {
+        return JNI_FALSE;
+    }
+
+    jbyte* dstSigned = env->GetByteArrayElements(outNv21Array, nullptr);
+    if (!dstSigned) return JNI_FALSE;
+    auto* dst = reinterpret_cast<uint8_t*>(dstSigned);
+
+    // Copy Y plane
+    if (yPixelStride == 1 && yRowStride == width) {
+        std::copy_n(yData, ySize, dst);
+    } else if (yPixelStride == 1) {
+        for (int row = 0; row < height; ++row) {
+            std::copy_n(yData + static_cast<size_t>(row) * yRowStride, width, dst + static_cast<size_t>(row) * width);
+        }
+    } else {
+        size_t pos = 0;
+        for (int row = 0; row < height; ++row) {
+            const uint8_t* rowPtr = yData + static_cast<size_t>(row) * yRowStride;
+            for (int col = 0; col < width; ++col) {
+                dst[pos++] = rowPtr[col * yPixelStride];
+            }
+        }
+    }
+
+    // Interleave VU for NV21
+    const int halfH = height / 2;
+    const int halfW = width / 2;
+    uint8_t* uvDst = dst + ySize;
+    size_t uvPos = 0;
+    for (int row = 0; row < halfH; ++row) {
+        const uint8_t* vRow = vData + static_cast<size_t>(row) * vRowStride;
+        const uint8_t* uRow = uData + static_cast<size_t>(row) * uRowStride;
+        if (vPixelStride == 2 && uPixelStride == 2 && (vRow - uRow == 1)) {
+            std::copy_n(vRow, static_cast<size_t>(width), uvDst + uvPos);
+            uvPos += width;
+        } else {
+            for (int col = 0; col < halfW; ++col) {
+                uvDst[uvPos++] = vRow[col * vPixelStride];
+                uvDst[uvPos++] = uRow[col * uPixelStride];
+            }
+        }
+    }
+
+    env->ReleaseByteArrayElements(outNv21Array, dstSigned, 0);
     return JNI_TRUE;
 }

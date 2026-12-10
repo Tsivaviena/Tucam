@@ -1,100 +1,38 @@
-# Tucam — Caméra Système sur mesure pour Xiaomi Mi Note 10 (`tucana`)
+# Tucam — Module Magisk pour Xiaomi Mi Note 10 (`tucana`)
 
-Application appareil photo minimaliste en **Kotlin + Jetpack Compose** (inspirée d'iOS, OxygenOS et HyperOS) conçue spécifiquement pour le **Xiaomi Mi Note 10 (`tucana`)** sous **Android 16 (ROM custom AOSP)**.
-
----
-
-## Fonctionnalités matérielles (`tucana`)
-
-- **Modes Auto (`NUIT`, `PORTRAIT`, `PHOTO`, `VIDÉO`)** : utilise la caméra logique `ID 10` avec les tags Xiaomi `xiaomi.smoothTransition.enabled` et `xiaomi.satIsZooming` pour des transitions invisibles entre `0.6x`, `1x`, `2x` et `5x`, et une molette semi-circulaire iOS graduée au glissement.
-- **Mode PRO & verrouillage physique direct** :
-  - `ID 3` : Ultra Grand-Angle (`0.6x`) — JPEG / RAW DNG
-  - `ID 0` : Capteur Principal (`1x`) — JPEG / RAW DNG
-  - `ID 2` : Téléobjectif `2x` — **JPEG uniquement** (RAW matériel bloqué par sécurité)
-  - `ID 5` : Téléobjectif `5x` — **JPEG uniquement** (RAW matériel bloqué par sécurité)
-  - `ID 4` : Macro — JPEG / RAW DNG
-  - `ID 1` : Caméra Selfie — JPEG / RAW DNG
-- **Qualité maximale** :
-  - `xiaomi.mfnr.enabled` (réduction de bruit multi-images)
-  - `xiaomi.hdr.enabled` & `xiaomi.hdr.hdrChecker.enabled`
-  - `xiaomi.supernight.enabled` en mode `NUIT`
-  - `xiaomi.bokeh.enabled` en mode `PORTRAIT`
-  - Vrai mode **108 MP (`12032×9024`)** via `xiaomi.quadcfa.enabled` + `xiaomi.remosaic.enabled`
-- **Paramètres** : choix du format de sortie en mode PRO (`JPEG`, `RAW DNG`, `RAW + JPEG`), qualité vidéo (`4K 60fps`, `4K 30fps`, `1080p 60fps`), grille des tiers et état du Mode Turbo.
-- **Passerelle Mode Turbo (C++ JNI optionnel)** : fonctionne à 100 % sans aucune bibliothèque externe, et active automatiquement l'histogramme de luminance et le *focus peaking* si `libtucana_turbo.so` est présent.
+Application appareil photo **100 % inspirée de MIUI Camera** en **Kotlin + Jetpack Compose + C++ (`arm64-v8a`)**, compilée sous un **APK unique (`com.android.camera`)** et empaquetée dans un **module Magisk prêt à flasher**.
 
 ---
 
-## 1. Compiler avec GitHub Actions
+## Fonctionnalités clés (`tucana`)
 
-1. Poussez ce dépôt sur GitHub (`main` ou `master`).
-2. Le workflow `.github/workflows/android.yml` compile automatiquement deux APK :
-   - `Tucam/Tucam.apk` : avec le package **`org.lineageos.aperture`** (remplacement direct d'Aperture / LineageOS Cam — déjà autorisé sur la plupart des ROMs AOSP pour tous les capteurs auxiliaires).
-   - `test/Tucam-test.apk` : avec le package **`com.aistudio.tucam.xqmzkt`** pour tester l'application côte-à-côte comme une application normale.
-3. Dans l'onglet **Actions** de votre dépôt GitHub, téléchargez l'artifact **`Tucam-tucana-android16`**.
-
----
-
-## 2. Utilisation en application normale (sans XML ni root) ou en `/system/priv-app`
-
-- **Installation standard (APK normal)** : vous pouvez installer `Tucam.apk` (`org.lineageos.aperture`) ou `Tucam-test.apk` comme une application classique sans toucher au système ni ajouter de XML. Si la ROM restreint les capteurs auxiliaires en mode utilisateur, Tucam bascule automatiquement sur le capteur principal (`ID 0`) sans jamais planter.
-- **Installation système `/system/priv-app` (AOSP / Magisk / KernelSU)** : si vous souhaitez un statut privilégié complet, utilisez l'arborescence ci-dessous :
-
-```text
-tucam-system-module/
-├── module.prop
-├── system.prop
-└── system/
-    └── system_ext/
-        ├── priv-app/
-        │   └── Tucam/
-        │       ├── Tucam.apk
-        │       └── lib/
-        │           └── arm64/
-        │               └── (optionnel) libtucana_turbo.so
-        └── etc/
-            └── permissions/
-                └── privapp-permissions-tucam.xml
-```
-
-1. **Permissions de fichiers impératives** (si copiées manuellement ou via script `customize.sh`) :
-   - Dossiers (`Tucam/`, `lib/`, `arm64/`) : `chmod 0755` (`chown root:root`)
-   - Fichiers (`Tucam.apk`, `privapp-permissions-tucam.xml`, `*.so`) : `chmod 0644` (`chown root:root`)
-2. **Contenu de `system.prop`** (copiez `system-privapp/tucam-aux.prop`) :
-   ```ini
-   vendor.camera.aux.packagelist=org.lineageos.aperture,com.aistudio.tucam.xqmzkt
-   persist.vendor.camera.privapp.list=org.lineageos.aperture,com.aistudio.tucam.xqmzkt
-   ```
-   > **Note** : avec le package `org.lineageos.aperture`, la majorité des ROMs LineageOS / AOSP autorisent déjà nativement les capteurs `0, 1, 2, 3, 4, 5, 10` sans modification supplémentaire.
-3. **Liste blanche `priv-app`** : placez `system-privapp/privapp-permissions-tucam.xml` dans `/system/system_ext/etc/permissions/` (ou `/system/etc/permissions/`).
-
-### Méthode B — Intégration directe dans les sources AOSP 16
-
-1. Copiez `Tucam.apk`, `system-privapp/privapp-permissions-tucam.xml` et `system-privapp/Android.bp` dans `packages/apps/Tucam/` (ou `vendor/xiaomi/tucana/prebuilt/Tucam/`).
-2. Ajoutez `Tucam` et `privapp-permissions-tucam.xml` à `PRODUCT_PACKAGES` dans `device/xiaomi/tucana/device.mk`.
-3. Ajoutez `com.aistudio.tucam.xqmzkt` à `vendor.camera.aux.packagelist` et `persist.vendor.camera.privapp.list` dans `vendor.prop`.
+- **Interface & fluidité 100 % MIUI** : carrousel centré (`PRO`, `VIDÉO`, `PHOTO`, `PORTRAIT`, `NUIT`, `108MP`, `MACRO`), sélecteur capsule (`0.6`, `1x`, `2`, `5`) avec **zoom continu SAT `0.6x → 50x`** et arc gradué au glissement.
+- **Vrai 108 MP (`12032×9024`) avec cascade 4 niveaux** :
+  1. `JPEG 12032×9024` avec session `OPMODE_QCFA` (`0x8009`).
+  2. `YUV_420_888 12032×9024` converti nativement en JPEG pleine résolution via `libtucana_turbo.so`.
+  3. Repli automatique `27 MP HD (6016×4512)` ou `12 MP (4032×3024)` si la ROM bloque le flux remosaic.
+- **Portrait zéro pixelisation** : shader AGSL gaussien séparable 2 passes en prévisualisation + bokeh natif C++ (`libtucana_turbo.so`) en virgule flottante avec *bloom* et dithering spatial sur les captures.
+- **Paramètres épurés** : thème (`Clair` / `Sombre` / `Système`), format de sortie (`JPEG` / `RAW` / `RAW + JPEG`) et qualité vidéo (`1080p 30`, `1080p 60`, `4K 30`).
 
 ---
 
-## 3. Ajouter plus tard le Mode Turbo C++ (`libtucana_turbo.so`)
+## 1. Compiler sur GitHub Actions
 
-Tucam cherche automatiquement `libtucana_turbo.so` dans le dossier `lib/arm64/` de l'APK (par exemple `/system/system_ext/priv-app/Tucam/lib/arm64/libtucana_turbo.so`) sans planter s'il est absent.
+1. Poussez ce dépôt sur GitHub (ou lancez le workflow manuellement depuis l'onglet **Actions**).
+2. Le workflow `.github/workflows/android.yml` :
+   - exécute les tests unitaires,
+   - compile l'APK unique `Tucam.apk` (`com.android.camera`) avec sa bibliothèque native `libtucana_turbo.so` (`arm64-v8a`),
+   - assemble automatiquement le module Magisk **`Tucam-Magisk-tucana.zip`**.
+3. Téléchargez l'artifact **`Tucam-Magisk-tucana`** depuis la page du workflow.
 
-Signature JNI attendue dans votre code C++ :
+---
 
-```cpp
-#include <jni.h>
-#include <cstdint>
+## 2. Flasher le module dans Magisk
 
-extern "C" JNIEXPORT jint JNICALL
-Java_com_example_camera_turbo_TurboNativeBridge_nativeAnalyzeLuma(
-    JNIEnv* env, jclass /* clazz */,
-    jobject yPlaneBuffer, jint width, jint height, jint rowStride,
-    jintArray outHistogram64, jfloatArray outPeakingPointsXY) {
-    // 1. Lire env->GetDirectBufferAddress(yPlaneBuffer)
-    // 2. Remplir 64 bins dans outHistogram64
-    // 3. Écrire jusqu'à 300 paires normalisées (x, y dans [0..1]) dans outPeakingPointsXY
-    // 4. Retourner le nombre de points écrits
-    return 0;
-}
-```
+1. Ouvrez **Magisk** (ou KernelSU / APatch) sur votre Mi Note 10 (`tucana`).
+2. Allez dans **Modules → Installer depuis le stockage** et sélectionnez **`Tucam-Magisk-tucana.zip`**.
+3. Lors du flash, `customize.sh` :
+   - installe `Tucam.apk` (`com.android.camera`) et `libtucana_turbo.so` dans `/system/priv-app/Tucam`,
+   - injecte les permissions `priv-app` et `system.prop` (`vendor.camera.aux.packagelist=com.android.camera`),
+   - masque automatiquement les anciennes caméras AOSP/MIUI conflictuelles (`Aperture`, `Camera2`, `MiuiCamera`) si présentes sur votre ROM.
+4. **Redémarrez** le téléphone.

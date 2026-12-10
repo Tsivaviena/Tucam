@@ -19,6 +19,13 @@ import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
 
+data class HighRes108Plan(
+  val size: Size,
+  val imageFormat: Int,
+  val useQcfaSession: Boolean,
+  val tier: Int,
+)
+
 object CameraCharacteristicsHelper {
 
   private val probedIdsCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -50,13 +57,12 @@ object CameraCharacteristicsHelper {
 
   /**
    * Calibrated directly against tucana HAL dumpsys:
-   * - Direct physical routing for lens buttons:
-   *   0.6x -> ID 3 (IMX350), 1x -> ID 0 (S5KHMX), 2x -> ID 2 (S5K2L7),
-   *   5x -> ID 5 (OV08A10), Macro -> ID 4 (OV02A10), Selfie -> ID 1 (S5KGD1).
-   * - 108 MP, PRO, and NIGHT force physical ID 0 (or selected physical lens) for zero multi-cam overhead.
-   * - Continuous SAT 1x..50x (ID 10) is used ONLY when requested via useLogicalSat = true
-   *   (e.g. smooth hybrid zoom wheel in PHOTO/VIDEO).
-   * - Portrait back bokeh uses logical ID 6 (role 60) when available, else physical lens.
+   * - ID 10 (SAT) handles continuous 1.0x..50.0x zoom smoothly in PHOTO and VIDEO without sensor reopens.
+   * - ID 3 (IMX350) handles ultra-wide 0.6x..0.99x.
+   * - ID 4 (OV02A10) handles Macro.
+   * - ID 0 (S5KHMX) handles 108 MP QCFA, NIGHT, PRO 1x, and safe fallback.
+   * - ID 6 (Bokeh role 60) handles rear Portrait when available, else physical lens.
+   * - ID 1 (S5KGD1) handles 32 MP Selfie.
    */
   fun resolveTargetCameraId(
     cameraManager: CameraManager,
@@ -74,17 +80,17 @@ object CameraCharacteristicsHelper {
         ?: available.first()
     }
 
-    if (lens == TucanaLens.MACRO) {
+    if (mode == CameraMode.MACRO || lens == TucanaLens.MACRO) {
       if ("4" in available) return "4"
+      return findMainBackFallback(cameraManager, available)
+    }
+
+    if (mode == CameraMode.MP_108 || enable108Mp) {
       return findMainBackFallback(cameraManager, available)
     }
 
     if (lens == TucanaLens.ULTRA_WIDE) {
       if ("3" in available) return "3"
-      return findMainBackFallback(cameraManager, available)
-    }
-
-    if (enable108Mp) {
       return findMainBackFallback(cameraManager, available)
     }
 
@@ -125,13 +131,15 @@ object CameraCharacteristicsHelper {
         2.0f..maxZ
       }
       "3" -> {
-        val maxZ = (capabilities.zoomRange.endInclusive * 0.6f).coerceAtLeast(6.0f)
+        val hasSatOrTele = "10" in capabilities.availableIds || "5" in capabilities.availableIds
+        val maxZ = if (hasSatOrTele) 50.0f else (capabilities.zoomRange.endInclusive * 0.6f).coerceAtLeast(6.0f)
         0.6f..maxZ
       }
       else -> {
         val hasSatOrTele = "10" in capabilities.availableIds || "5" in capabilities.availableIds
+        val minZ = if (hasUltraWide && activeCameraId == "0") 0.6f else 1.0f
         val maxZ = if (activeCameraId == "0" && hasSatOrTele) 50f else capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
-        1.0f..maxZ
+        minZ..maxZ
       }
     }
   }
@@ -178,6 +186,19 @@ object CameraCharacteristicsHelper {
           i += 4
         }
       }
+      val qcfaConfigsKey = keys.firstOrNull { it.name == "org.codeaurora.qcamera3.quadra_cfa.availableStreamConfigurations" }
+        as? CameraCharacteristics.Key<IntArray>
+      val qcfaConfigs = qcfaConfigsKey?.let { characteristics.get(it) }
+      if (qcfaConfigs != null && qcfaConfigs.size >= 4) {
+        var i = 0
+        while (i + 3 < qcfaConfigs.size) {
+          val w = qcfaConfigs[i + 1]
+          val h = qcfaConfigs[i + 2]
+          val dir = qcfaConfigs[i + 3]
+          if (dir == 0 && w >= 12000 && h >= 9000) return@runCatching true
+          i += 4
+        }
+      }
       false
     }.getOrDefault(false)
   }
@@ -187,6 +208,71 @@ object CameraCharacteristicsHelper {
     val std = map.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
     val hi = map.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
     return (std + hi).any { it.width >= 12000 && it.height >= 9000 }
+  }
+
+  fun choose108MpPlan(
+    characteristics: CameraCharacteristics,
+    tier: Int,
+  ): HighRes108Plan {
+    val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+    val stdJpeg = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+    val hiJpeg = map?.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+    val stdYuv = map?.getOutputSizes(ImageFormat.YUV_420_888)?.toList().orEmpty()
+    val hiYuv = map?.getHighResolutionOutputSizes(ImageFormat.YUV_420_888)?.toList().orEmpty()
+    val qcfaAvailable = hasQcfa108Mp(characteristics)
+    return select108MpPlanFromPools(
+      stdJpeg = stdJpeg,
+      hiJpeg = hiJpeg,
+      stdYuv = stdYuv,
+      hiYuv = hiYuv,
+      hasQcfa108 = qcfaAvailable,
+      tier = tier,
+    )
+  }
+
+  fun select108MpPlanFromPools(
+    stdJpeg: List<Size>,
+    hiJpeg: List<Size>,
+    stdYuv: List<Size>,
+    hiYuv: List<Size>,
+    hasQcfa108: Boolean,
+    tier: Int,
+  ): HighRes108Plan {
+    val allJpeg = (hiJpeg + stdJpeg).distinctBy { it.width to it.height }
+    val allYuv = (hiYuv + stdYuv).distinctBy { it.width to it.height }
+    val qcfaJpeg = allJpeg.firstOrNull { it.width >= 12000 && it.height >= 9000 }
+    val qcfaYuv = allYuv.firstOrNull { it.width >= 12000 && it.height >= 9000 }
+
+    if (tier <= 0) {
+      if (qcfaJpeg != null) {
+        return HighRes108Plan(qcfaJpeg, ImageFormat.JPEG, useQcfaSession = true, tier = 0)
+      }
+      if (hasQcfa108) {
+        return HighRes108Plan(Size(12032, 9024), ImageFormat.JPEG, useQcfaSession = true, tier = 0)
+      }
+    }
+
+    if (tier <= 1) {
+      if (qcfaYuv != null || hasQcfa108) {
+        return HighRes108Plan(qcfaYuv ?: Size(12032, 9024), ImageFormat.YUV_420_888, useQcfaSession = true, tier = 1)
+      }
+    }
+
+    if (tier <= 2) {
+      val nonQcfaPool = allJpeg.filterNot { it.width >= 12000 }
+      val fourThreeHi = nonQcfaPool.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
+      val bestHi = fourThreeHi.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        ?: nonQcfaPool.maxByOrNull { it.width.toLong() * it.height.toLong() }
+      if (bestHi != null) {
+        return HighRes108Plan(bestHi, ImageFormat.JPEG, useQcfaSession = false, tier = 2)
+      }
+    }
+
+    val stdFourThree = stdJpeg.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
+    val fallback = stdFourThree.maxByOrNull { it.width.toLong() * it.height.toLong() }
+      ?: stdJpeg.maxByOrNull { it.width.toLong() * it.height.toLong() }
+      ?: Size(4032, 3024)
+    return HighRes108Plan(fallback, ImageFormat.JPEG, useQcfaSession = false, tier = 3)
   }
 
   fun readCapabilities(
@@ -249,11 +335,6 @@ object CameraCharacteristicsHelper {
     )
   }
 
-  /**
-   * Always locks Camera2 preview stream to native 4:3 (e.g. 1440x1080) matching the sensor
-   * active array. Aspect ratio toggles (4:3, 16:9, Plein) perform GPU center-crop in Viewfinder
-   * and clean JPEG crop on capture—eliminating session rebuild freezes, Error 4, and stretch.
-   */
   fun choosePreviewSize(
     characteristics: CameraCharacteristics,
     @Suppress("UNUSED_PARAMETER") aspectRatio: AspectRatioOption = AspectRatioOption.RATIO_4_3,
@@ -308,7 +389,6 @@ object CameraCharacteristicsHelper {
         if (hasQcfa108) return Size(12032, 9024)
       }
       if (highResTier <= 1) {
-        // Tier 1: Full 27.1 MP S5KHMX Tetracell array (6016x4512) present in standard map on ID 0
         val nonQcfaPool = combined.filterNot { it.width >= 12000 }
         val fourThreeHi = nonQcfaPool.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
         (fourThreeHi.maxByOrNull { it.width.toLong() * it.height.toLong() }
@@ -351,13 +431,6 @@ object CameraCharacteristicsHelper {
     return sizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
   }
 
-  /**
-   * Calibrated against tucana HAL `CustomHFRFpsTable` & `aeAvailableTargetFpsRanges`:
-   * - Sensor 0 AE ranges max out at [30, 30] in standard Camera2; 60 fps is supported via
-   *   `CustomHFRFpsTable` up to 3008x1692 (including 1920x1080) and CONSTRAINED_HIGH_SPEED on ID 3.
-   * - Requesting 4K 60fps on Sensor 0 is invalid on CamX; VideoQualityOption is strictly capped
-   *   at 4K 30 fps and 1080p 60 fps, with automatic safe FPS fallback if a secondary lens only supports 30 fps.
-   */
   @Suppress("UNCHECKED_CAST")
   fun supportsHfr60ForSize(characteristics: CameraCharacteristics, size: Size): Boolean {
     val fpsRanges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)

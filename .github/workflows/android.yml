@@ -1,4 +1,4 @@
-name: Build Tucam APK
+name: Build Tucam Magisk Module
 
 on:
   push:
@@ -47,55 +47,35 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Run Unit Tests & Build Test APK (com.aistudio.tucam.xqmzkt)
+      - name: Run Unit Tests & Build Single APK (com.android.camera)
         run: |
-          mkdir -p dist/test
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
             ./gradlew testDebugUnitTest assembleDebug --no-daemon
           else
             gradle testDebugUnitTest assembleDebug --no-daemon
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk dist/test/Tucam-test.apk
 
-      - name: Build System MIUI-HAL APK (com.android.camera) & Populate system/priv-app/Tucam
+      - name: Package Ready-to-Flash Magisk Module ZIP (Tucam-Magisk-tucana.zip)
         run: |
-          mkdir -p dist/rom-unpacked-overlay
-          cp -r rom-unpacked-overlay/* dist/rom-unpacked-overlay/
-          mkdir -p dist/rom-unpacked-overlay/system/priv-app/Tucam/lib/arm64
-          if [ -f ./gradlew ]; then
-            ./gradlew assembleDebug -PtucamAppId=com.android.camera --no-daemon --no-configuration-cache
-          else
-            gradle assembleDebug -PtucamAppId=com.android.camera --no-daemon --no-configuration-cache
-          fi
-          cp app/build/outputs/apk/debug/app-debug.apk dist/rom-unpacked-overlay/system/priv-app/Tucam/Tucam.apk
-          unzip -jo app/build/outputs/apk/debug/app-debug.apk "lib/arm64-v8a/*.so" -d dist/rom-unpacked-overlay/system/priv-app/Tucam/lib/arm64/ || true
-          rm -f dist/rom-unpacked-overlay/system/priv-app/Tucam/lib/arm64/README_LIBS.txt
+          rm -rf dist
+          mkdir -p dist/magisk-stage
+          cp -r magisk-module/* dist/magisk-stage/
+          rm -f dist/magisk-stage/system/priv-app/Tucam/.gitkeep
+          mkdir -p dist/magisk-stage/system/priv-app/Tucam/lib/arm64
 
-      - name: Build System_ext Aperture APK (org.lineageos.aperture) & Populate system/system_ext/priv-app/Tucam
-        run: |
-          mkdir -p dist/rom-unpacked-overlay/system/system_ext/priv-app/Tucam/lib/arm64
-          if [ -f ./gradlew ]; then
-            ./gradlew assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon --no-configuration-cache
-          else
-            gradle assembleDebug -PtucamAppId=org.lineageos.aperture --no-daemon --no-configuration-cache
-          fi
-          cp app/build/outputs/apk/debug/app-debug.apk dist/rom-unpacked-overlay/system/system_ext/priv-app/Tucam/Tucam.apk
-          unzip -jo app/build/outputs/apk/debug/app-debug.apk "lib/arm64-v8a/*.so" -d dist/rom-unpacked-overlay/system/system_ext/priv-app/Tucam/lib/arm64/ || true
-          rm -f dist/rom-unpacked-overlay/system/system_ext/priv-app/Tucam/lib/arm64/README_LIBS.txt
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Tucam.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/magisk-stage/system/priv-app/Tucam/Tucam.apk
+          unzip -jo app/build/outputs/apk/debug/app-debug.apk "lib/arm64-v8a/*.so" -d dist/magisk-stage/system/priv-app/Tucam/lib/arm64/ || true
 
-      - name: Build Snapcam Aux-Whitelisted User APK (org.codeaurora.snapcam)
-        run: |
-          mkdir -p dist/snapcam
-          if [ -f ./gradlew ]; then
-            ./gradlew assembleDebug -PtucamAppId=org.codeaurora.snapcam --no-daemon --no-configuration-cache
-          else
-            gradle assembleDebug -PtucamAppId=org.codeaurora.snapcam --no-daemon --no-configuration-cache
-          fi
-          cp app/build/outputs/apk/debug/app-debug.apk dist/snapcam/Tucam-snapcam.apk
+          chmod 0755 dist/magisk-stage/META-INF/com/google/android/update-binary
+          chmod 0755 dist/magisk-stage/customize.sh
 
-      - name: Upload Tucam APKs & Ready-to-Copy ROM Tree
+          (cd dist/magisk-stage && zip -r9 ../Tucam-Magisk-tucana.zip .)
+          rm -rf dist/magisk-stage
+
+      - name: Upload Tucam Magisk Module & APK
         uses: actions/upload-artifact@v4
         with:
-          name: Tucam-tucana-android16
+          name: Tucam-Magisk-tucana
           path: dist/

@@ -120,7 +120,7 @@ object TurboNativeBridge {
   fun blurBitmapRgba(bitmap: Bitmap, radius: Int, passes: Int = 3): Boolean {
     if (!isNativeAvailable) return false
     return runCatching {
-      nativeBlurBitmapRgba(bitmap, radius.coerceIn(1, 64), passes.coerceIn(1, 3))
+      nativeBlurBitmapRgba(bitmap, radius.coerceIn(1, 72), passes.coerceIn(1, 4))
     }.getOrDefault(false)
   }
 
@@ -134,6 +134,33 @@ object TurboNativeBridge {
     if (!isNativeAvailable) return false
     return runCatching {
       nativeCompositeBokeh(sharpBitmap, blurBitmap, maskArray, maskWidth, maskHeight)
+    }.getOrDefault(false)
+  }
+
+  fun yuv420ToNv21(
+    yPlane: ByteBuffer,
+    uPlane: ByteBuffer,
+    vPlane: ByteBuffer,
+    width: Int,
+    height: Int,
+    yRowStride: Int,
+    yPixelStride: Int,
+    uRowStride: Int,
+    uPixelStride: Int,
+    vRowStride: Int,
+    vPixelStride: Int,
+    outNv21: ByteArray,
+  ): Boolean {
+    if (!isNativeAvailable) return false
+    return runCatching {
+      nativeYuv420ToNv21(
+        yPlane, uPlane, vPlane,
+        width, height,
+        yRowStride, yPixelStride,
+        uRowStride, uPixelStride,
+        vRowStride, vPixelStride,
+        outNv21,
+      )
     }.getOrDefault(false)
   }
 
@@ -161,5 +188,21 @@ object TurboNativeBridge {
     maskArray: FloatArray,
     maskWidth: Int,
     maskHeight: Int,
+  ): Boolean
+
+  @JvmStatic
+  private external fun nativeYuv420ToNv21(
+    yPlane: ByteBuffer,
+    uPlane: ByteBuffer,
+    vPlane: ByteBuffer,
+    width: Int,
+    height: Int,
+    yRowStride: Int,
+    yPixelStride: Int,
+    uRowStride: Int,
+    uPixelStride: Int,
+    vRowStride: Int,
+    vPixelStride: Int,
+    outNv21: ByteArray,
   ): Boolean
 }

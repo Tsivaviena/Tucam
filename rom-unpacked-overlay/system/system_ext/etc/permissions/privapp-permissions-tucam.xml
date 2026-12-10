@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<permissions>
-    <privapp-permissions package="org.lineageos.aperture">
-        <!-- Allowlist system_ext/priv-app pour variante LineageOS Aperture (Android 12 à 16) -->
-    </privapp-permissions>
-    <privapp-permissions package="com.android.camera">
-        <!-- Allowlist system_ext/priv-app pour variante MIUI/Xiaomi HAL (Android 12 à 16) -->
-    </privapp-permissions>
-</permissions>

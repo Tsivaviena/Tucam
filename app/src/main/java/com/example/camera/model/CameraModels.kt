@@ -5,11 +5,13 @@ import android.util.Range
 import android.util.Size
 
 enum class CameraMode(val label: String) {
-  NIGHT("NUIT"),
-  PORTRAIT("PORTRAIT"),
-  PHOTO("PHOTO"),
-  VIDEO("VIDÉO"),
   PRO("PRO"),
+  VIDEO("VIDÉO"),
+  PHOTO("PHOTO"),
+  PORTRAIT("PORTRAIT"),
+  NIGHT("NUIT"),
+  MP_108("108MP"),
+  MACRO("MACRO"),
 }
 
 enum class TucanaLens(
@@ -19,10 +21,10 @@ enum class TucanaLens(
   val supportsRaw: Boolean,
   val isFront: Boolean = false,
 ) {
-  ULTRA_WIDE("0.6x", "3", 0.6f, supportsRaw = true),
+  ULTRA_WIDE("0.6", "3", 0.6f, supportsRaw = true),
   MAIN("1x", "0", 1.0f, supportsRaw = true),
-  TELE_2X("2x", "2", 2.0f, supportsRaw = false),
-  TELE_5X("5x", "5", 5.0f, supportsRaw = false),
+  TELE_2X("2", "2", 2.0f, supportsRaw = false),
+  TELE_5X("5", "5", 5.0f, supportsRaw = false),
   MACRO("Macro", "4", 1.0f, supportsRaw = true),
   SELFIE("Selfie", "1", 1.0f, supportsRaw = true, isFront = true),
 }
@@ -60,7 +62,7 @@ enum class AppThemeMode(val label: String) {
 
 enum class ProOutputFormat(val label: String, val description: String) {
   JPEG("JPEG", "Capture rapide et légère, compatible avec tous les objectifs."),
-  RAW_DNG("RAW (DNG)", "Négatif numérique brut sur 0.6x, 1x, Macro et Selfie."),
+  RAW_DNG("RAW", "Négatif numérique brut sur 0.6x, 1x, Macro et Selfie."),
   RAW_AND_JPEG("RAW + JPEG", "Double sauvegarde DNG + JPEG sur les capteurs compatibles."),
 }
 
@@ -163,10 +165,13 @@ data class CameraUiState(
   val isSettingsOpen: Boolean = false,
   val cameraError: String? = null,
 ) {
+  val is108MpActive: Boolean
+    get() = mode == CameraMode.MP_108 || is108MpEnabled
+
   val isRawActiveForCurrentShot: Boolean
     get() =
       mode == CameraMode.PRO &&
-        !is108MpEnabled &&
+        !is108MpActive &&
         settings.proOutputFormat != ProOutputFormat.JPEG &&
         selectedLens.supportsRaw &&
         capabilities.hardwareSupportsRaw

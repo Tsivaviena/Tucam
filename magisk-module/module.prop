@@ -1,0 +1,6 @@
+id=tucam_tucana
+name=Tucam Camera (Mi Note 10 / tucana)
+version=v2.0
+versionCode=200
+author=Tucam
+description=Caméra système MIUI-style pour Xiaomi Mi Note 10 (tucana) avec 108 MP, zoom continu SAT 0.6x-50x, mode Portrait C++ arm64 et masquage des caméras AOSP conflictuelles.

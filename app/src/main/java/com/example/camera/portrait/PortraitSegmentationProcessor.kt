@@ -35,7 +35,7 @@ data class StillPortraitMask(
 class PortraitSegmentationProcessor {
   companion object {
     private const val TAG = "PortraitSegProcessor"
-    private const val LIVE_MASK_SIZE = 224
+    private const val LIVE_MASK_SIZE = 256
   }
 
   private val streamSegmenter: Segmenter by lazy {
@@ -56,6 +56,7 @@ class PortraitSegmentationProcessor {
   private val isLiveBusy = AtomicBoolean(false)
   private var reusableNv21: ByteArray = ByteArray(0)
   private var prevSmoothedMask: FloatArray? = null
+  private var workConfidence: FloatArray = FloatArray(LIVE_MASK_SIZE * LIVE_MASK_SIZE)
   private var activeMaskPixels: IntArray = IntArray(LIVE_MASK_SIZE * LIVE_MASK_SIZE)
 
   /**
@@ -108,7 +109,7 @@ class PortraitSegmentationProcessor {
               for (x in 0 until mw) {
                 val srcX = if (isFrontCamera) (mw - 1 - x) else x
                 val c = raw[y * mw + srcX]
-                if (c >= 0.58f) {
+                if (c >= 0.56f) {
                   fgCount++
                   sumX += x
                   sumY += y
@@ -121,46 +122,74 @@ class PortraitSegmentationProcessor {
             }
 
             val fgRatio = fgCount.toFloat() / (mw * mh).toFloat()
-            val hasSemantic = fgRatio >= 0.025f
+            val hasSemantic = fgRatio >= 0.022f
 
             val targetSize = LIVE_MASK_SIZE
-            if (activeMaskPixels.size != targetSize * targetSize) {
-              activeMaskPixels = IntArray(targetSize * targetSize)
-            }
-            val prev = prevSmoothedMask?.takeIf { it.size == targetSize * targetSize }
-              ?: FloatArray(targetSize * targetSize)
+            val total = targetSize * targetSize
+            if (activeMaskPixels.size != total) activeMaskPixels = IntArray(total)
+            if (workConfidence.size != total) workConfidence = FloatArray(total)
+            val prev = prevSmoothedMask?.takeIf { it.size == total } ?: FloatArray(total)
 
             val focusCx = tapFocus?.first ?: 0.5f
             val focusCy = tapFocus?.second ?: 0.44f
 
+            // Bilinear upsampling eliminates blocky pixel staircases in the live mask
             for (oy in 0 until targetSize) {
               val v = oy.toFloat() / (targetSize - 1).toFloat()
-              val sy = (v * (mh - 1)).roundToInt().coerceIn(0, mh - 1)
+              val fy = (v * (mh - 1)).coerceIn(0f, (mh - 1).toFloat())
+              val y0 = fy.toInt()
+              val y1 = min(y0 + 1, mh - 1)
+              val ty = fy - y0
               for (ox in 0 until targetSize) {
                 val u = ox.toFloat() / (targetSize - 1).toFloat()
-                val rawSx = (u * (mw - 1)).roundToInt().coerceIn(0, mw - 1)
-                val sx = if (isFrontCamera) (mw - 1 - rawSx) else rawSx
+                val fx = (u * (mw - 1)).coerceIn(0f, (mw - 1).toFloat())
+                val x0 = fx.toInt()
+                val x1 = min(x0 + 1, mw - 1)
+                val tx = fx - x0
 
                 val sample = if (hasSemantic) {
-                  val rawConf = raw[sy * mw + sx].coerceIn(0f, 1f)
-                  // Contrast boost suppresses soft background mist while keeping hair/face edges natural
-                  smoothstep(0.28f, 0.72f, rawConf)
+                  val sx0 = if (isFrontCamera) (mw - 1 - x0) else x0
+                  val sx1 = if (isFrontCamera) (mw - 1 - x1) else x1
+                  val c00 = raw[y0 * mw + sx0]
+                  val c10 = raw[y0 * mw + sx1]
+                  val c01 = raw[y1 * mw + sx0]
+                  val c11 = raw[y1 * mw + sx1]
+                  val top = c00 + (c10 - c00) * tx
+                  val bot = c01 + (c11 - c01) * tx
+                  val rawConf = (top + (bot - top) * ty).coerceIn(0f, 1f)
+                  smoothstep(0.24f, 0.74f, rawConf)
                 } else {
-                  // No person in frame: crisp depth-of-field plane centered on user focus reticle
                   val dx = (u - focusCx) / 0.24f
                   val dy = (v - focusCy) / 0.30f
                   val d = sqrt(dx * dx + dy * dy)
-                  (1f - smoothstep(0.55f, 1.38f, d)).coerceIn(0f, 1f)
+                  (1f - smoothstep(0.55f, 1.42f, d)).coerceIn(0f, 1f)
                 }
 
                 val idx = oy * targetSize + ox
-                val smoothed = prev[idx] * 0.24f + sample * 0.76f
-                prev[idx] = smoothed
-                val byteVal = (smoothed * 255f).roundToInt().coerceIn(0, 255)
-                activeMaskPixels[idx] = (0xFF shl 24) or (byteVal shl 16) or (byteVal shl 8) or byteVal
+                val temporal = prev[idx] * 0.28f + sample * 0.72f
+                prev[idx] = temporal
+                workConfidence[idx] = temporal
               }
             }
             prevSmoothedMask = prev
+
+            // 3x3 feather pass on live mask removes any residual quantization edges
+            for (oy in 0 until targetSize) {
+              val yA = max(0, oy - 1) * targetSize
+              val yB = oy * targetSize
+              val yC = min(targetSize - 1, oy + 1) * targetSize
+              for (ox in 0 until targetSize) {
+                val xL = max(0, ox - 1)
+                val xR = min(targetSize - 1, ox + 1)
+                val blurred = (
+                  workConfidence[yA + xL] + workConfidence[yA + ox] * 2f + workConfidence[yA + xR] +
+                    workConfidence[yB + xL] * 2f + workConfidence[yB + ox] * 4f + workConfidence[yB + xR] * 2f +
+                    workConfidence[yC + xL] + workConfidence[yC + ox] * 2f + workConfidence[yC + xR]
+                  ) / 16f
+                val byteVal = (blurred * 255f).roundToInt().coerceIn(0, 255)
+                activeMaskPixels[yB + ox] = (0xFF shl 24) or (byteVal shl 16) or (byteVal shl 8) or byteVal
+              }
+            }
 
             val bmp = Bitmap.createBitmap(
               activeMaskPixels,
@@ -205,13 +234,13 @@ class PortraitSegmentationProcessor {
 
   /**
    * High-precision still-image segmentation for saved Portrait JPEGs.
-   * Applies slight inward halo-suppression + edge feathering so bokeh background never bleeds onto the subject.
+   * Performs 2-pass Gaussian feathering on the confidence matte for seamless hair & shoulder edges.
    */
   fun segmentStillBitmap(uprightBitmap: Bitmap): StillPortraitMask? {
     return runCatching {
       val maxDim = max(uprightBitmap.width, uprightBitmap.height)
-      val inputBmp = if (maxDim > 1024) {
-        val scale = 1024f / maxDim.toFloat()
+      val inputBmp = if (maxDim > 1280) {
+        val scale = 1280f / maxDim.toFloat()
         Bitmap.createScaledBitmap(
           uprightBitmap,
           (uprightBitmap.width * scale).roundToInt().coerceAtLeast(64),
@@ -232,35 +261,55 @@ class PortraitSegmentationProcessor {
 
         var fgCount = 0
         for (v in floats) {
-          if (v >= 0.58f) fgCount++
+          if (v >= 0.56f) fgCount++
         }
         val fgRatio = fgCount.toFloat() / floats.size.toFloat()
         if (fgRatio < 0.02f) {
           return@runCatching null
         }
 
-        // Spatial 3x3 smoothing + contrast curve for razor-sharp subject cutouts
-        val refined = FloatArray(mw * mh)
-        for (y in 0 until mh) {
-          val y0 = max(0, y - 1)
-          val y1 = min(mh - 1, y + 1)
-          for (x in 0 until mw) {
-            val x0 = max(0, x - 1)
-            val x1 = min(mw - 1, x + 1)
-            var sum = 0f
-            var cnt = 0
-            for (yy in y0..y1) {
-              for (xx in x0..x1) {
-                sum += floats[yy * mw + xx]
-                cnt++
-              }
-            }
-            val avg = (sum / cnt.toFloat()).coerceIn(0f, 1f)
-            refined[y * mw + x] = smoothstep(0.28f, 0.72f, avg)
+        // Upscale mask 2x with bilinear interpolation + Gaussian edge feathering
+        val outW = (mw * 2).coerceAtMost(768)
+        val outH = (mh * 2).coerceAtMost(768)
+        val up = FloatArray(outW * outH)
+        for (y in 0 until outH) {
+          val fy = (y.toFloat() / (outH - 1).toFloat()) * (mh - 1)
+          val y0 = fy.toInt()
+          val y1 = min(y0 + 1, mh - 1)
+          val ty = fy - y0
+          for (x in 0 until outW) {
+            val fx = (x.toFloat() / (outW - 1).toFloat()) * (mw - 1)
+            val x0 = fx.toInt()
+            val x1 = min(x0 + 1, mw - 1)
+            val tx = fx - x0
+            val c00 = floats[y0 * mw + x0]
+            val c10 = floats[y0 * mw + x1]
+            val c01 = floats[y1 * mw + x0]
+            val c11 = floats[y1 * mw + x1]
+            val top = c00 + (c10 - c00) * tx
+            val bot = c01 + (c11 - c01) * tx
+            up[y * outW + x] = (top + (bot - top) * ty).coerceIn(0f, 1f)
           }
         }
 
-        StillPortraitMask(confidence = refined, width = mw, height = mh)
+        val refined = FloatArray(outW * outH)
+        for (y in 0 until outH) {
+          val yA = max(0, y - 1) * outW
+          val yB = y * outW
+          val yC = min(outH - 1, y + 1) * outW
+          for (x in 0 until outW) {
+            val xL = max(0, x - 1)
+            val xR = min(outW - 1, x + 1)
+            val avg = (
+              up[yA + xL] + up[yA + x] * 2f + up[yA + xR] +
+                up[yB + xL] * 2f + up[yB + x] * 4f + up[yB + xR] * 2f +
+                up[yC + xL] + up[yC + x] * 2f + up[yC + xR]
+              ) / 16f
+            refined[yB + x] = smoothstep(0.24f, 0.76f, avg.coerceIn(0f, 1f))
+          }
+        }
+
+        StillPortraitMask(confidence = refined, width = outW, height = outH)
       } finally {
         if (inputBmp !== uprightBitmap) inputBmp.recycle()
       }

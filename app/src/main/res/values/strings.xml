@@ -2,12 +2,14 @@
 <resources>
     <string name="app_name">Tucam</string>
 
-    <!-- Modes -->
-    <string name="mode_night">NUIT</string>
-    <string name="mode_portrait">PORTRAIT</string>
-    <string name="mode_photo">PHOTO</string>
-    <string name="mode_video">VIDÉO</string>
+    <!-- Modes MIUI -->
     <string name="mode_pro">PRO</string>
+    <string name="mode_video">VIDÉO</string>
+    <string name="mode_photo">PHOTO</string>
+    <string name="mode_portrait">PORTRAIT</string>
+    <string name="mode_night">NUIT</string>
+    <string name="mode_108mp">108MP</string>
+    <string name="mode_macro">MACRO</string>
 
     <!-- Top Controls & Descriptions -->
     <string name="cd_flash">Flash</string>
@@ -25,9 +27,9 @@
     <string name="cd_ev_slider">Correction d\'exposition</string>
 
     <!-- Labels -->
-    <string name="label_108mp">108 MP</string>
+    <string name="label_108mp">108MP</string>
     <string name="label_macro">Macro</string>
-    <string name="label_hdr_auto">HDR A</string>
+    <string name="label_hdr_auto">AI HDR</string>
     <string name="label_hdr_on">HDR</string>
     <string name="label_hdr_off">HDR ✕</string>
     <string name="label_ratio_4_3">4:3</string>
@@ -51,7 +53,7 @@
     <string name="perm_grant">Autoriser la caméra</string>
     <string name="perm_settings">Ouvrir les paramètres</string>
 
-    <!-- Settings (Simplified) -->
+    <!-- Settings (Minimal) -->
     <string name="settings_title">Paramètres</string>
     <string name="settings_theme_title">Thème de l\'interface</string>
     <string name="settings_pro_format_title">Sortie d\'images</string>

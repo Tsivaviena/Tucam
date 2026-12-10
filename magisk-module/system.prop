@@ -1,0 +1,4 @@
+# Autorise com.android.camera (Tucam) à accéder aux capteurs auxiliaires (0,1,2,3,4,5,6,10) et au HAL Xiaomi sur tucana
+vendor.camera.aux.packagelist=com.android.camera
+persist.vendor.camera.privapp.list=com.android.camera
+persist.vendor.camera.expose.aux=1

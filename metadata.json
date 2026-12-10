@@ -1,6 +1,6 @@
 {
   "name": "Tucam",
-  "description": "Application appareil photo système sur mesure pour Xiaomi Mi Note 10 (tucana) sous Android 16, inspirée d'iOS et d'OxygenOS.",
+  "description": "Application caméra système MIUI pour Xiaomi Mi Note 10 (tucana) sous Android 16 : 108 MP QCFA, zoom continu SAT 0.6x-50x, bokeh Portrait haute définition et module Magisk.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -51,7 +51,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   private var focusDismissJob: Job? = null
   private var lastRearLens: TucanaLens = TucanaLens.MAIN
   private var measuredScreenAspect: Float? = null
-  private var preferLogicalSat: Boolean = false
+  private var preferLogicalSat: Boolean = true
 
   private val engine = TucanaCameraEngine(
     context = application,
@@ -149,14 +149,28 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     if (mode != CameraMode.PORTRAIT) {
       _portraitMaskFlow.value = null
     }
-    preferLogicalSat = false
     _uiState.update { state ->
-      val next108 = if (mode == CameraMode.PHOTO) state.is108MpEnabled else false
-      val nextLens = state.selectedLens
-      val nextZoom = if (mode == CameraMode.PRO) 1.0f else nextLens.defaultZoomRatio
+      val next108 = mode == CameraMode.MP_108
+      val nextLens = when {
+        mode == CameraMode.MP_108 -> TucanaLens.MAIN
+        mode == CameraMode.MACRO -> TucanaLens.MACRO
+        state.selectedLens == TucanaLens.MACRO -> TucanaLens.MAIN
+        else -> state.selectedLens
+      }
+      val nextZoom = when {
+        mode == CameraMode.MP_108 || mode == CameraMode.MACRO || mode == CameraMode.PRO -> 1.0f
+        else -> nextLens.defaultZoomRatio
+      }
+      preferLogicalSat = (mode == CameraMode.PHOTO || mode == CameraMode.VIDEO) &&
+        nextLens != TucanaLens.ULTRA_WIDE &&
+        nextLens != TucanaLens.MACRO &&
+        nextLens != TucanaLens.SELFIE
+
       state.copy(
         mode = mode,
+        selectedLens = nextLens,
         is108MpEnabled = next108,
+        aspectRatio = if (next108) AspectRatioOption.RATIO_4_3 else state.aspectRatio,
         activeProParam = if (mode == CameraMode.PRO) state.activeProParam else null,
         zoomRatio = nextZoom,
         isZoomWheelOpen = false,
@@ -171,23 +185,38 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     if (!lens.isFront) {
       lastRearLens = lens
     }
-    // Direct lens pill taps always route to the true physical sensor (3, 0, 2, 5, 4, 1)
-    preferLogicalSat = false
-    val caps = _uiState.value.capabilities
+
+    val stateSnapshot = _uiState.value
+    val caps = stateSnapshot.capabilities
     val idsKnown = caps.availableIds.isNotEmpty()
-    val physAvailable = !idsKnown || lens.physicalId in caps.availableIds
+    val satSupported = (stateSnapshot.mode == CameraMode.PHOTO || stateSnapshot.mode == CameraMode.VIDEO) &&
+      (!idsKnown || ("10" in caps.availableIds && !CameraCharacteristicsHelper.isCameraBlocked("10")))
+
+    // In MIUI Camera (PHOTO/VIDEO), tapping 1x/2x/5x uses continuous SAT (ID 10) for instant zero-freeze switching.
+    val canStayOnSat = satSupported &&
+      (lens == TucanaLens.MAIN || lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X)
+    preferLogicalSat = canStayOnSat
+
+    val physAvailable = !idsKnown || lens.physicalId in caps.availableIds || canStayOnSat
     val auxBlocked = !physAvailable && (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO)
 
     _uiState.update { state ->
-      val next108 = if (lens == TucanaLens.MAIN) state.is108MpEnabled else false
-      val targetZoom = if (state.mode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio
+      val nextMode = when {
+        lens == TucanaLens.MACRO -> CameraMode.MACRO
+        state.mode == CameraMode.MACRO && lens != TucanaLens.SELFIE -> CameraMode.PHOTO
+        state.mode == CameraMode.MP_108 && lens != TucanaLens.MAIN -> CameraMode.PHOTO
+        else -> state.mode
+      }
+      val next108 = nextMode == CameraMode.MP_108
+      val targetZoom = if (nextMode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio
       val banner = when {
-        auxBlocked -> "Capteur ${lens.shortLabel} bloqué (installez la variante système/Snapcam)"
+        auxBlocked -> "Capteur ${lens.shortLabel} bloqué (installez le module Magisk Tucam)"
         !physAvailable && (lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X) ->
-          "Téléobjectif ${lens.shortLabel} indisponible → zoom numérique"
+          "Téléobjectif ${lens.shortLabel} → zoom hybride"
         else -> null
       }
       state.copy(
+        mode = nextMode,
         selectedLens = lens,
         zoomRatio = if (auxBlocked) 1.0f else targetZoom,
         is108MpEnabled = next108,
@@ -201,7 +230,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         delay(2200L)
         _uiState.update { s ->
           if (s.statusBanner?.contains("bloqué") == true ||
-            s.statusBanner?.contains("indisponible") == true
+            s.statusBanner?.contains("hybride") == true
           ) {
             s.copy(statusBanner = null)
           } else {
@@ -228,6 +257,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   fun toggleZoomWheel() {
     val state = _uiState.value
     if (state.mode == CameraMode.PRO ||
+      state.mode == CameraMode.MP_108 ||
+      state.mode == CameraMode.MACRO ||
       state.selectedLens == TucanaLens.SELFIE ||
       state.selectedLens == TucanaLens.MACRO
     ) return
@@ -237,39 +268,41 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun updateZoomRatio(zoom: Float, dragging: Boolean, openWheel: Boolean = dragging) {
     val state = _uiState.value
-    if (state.mode == CameraMode.PRO || state.selectedLens == TucanaLens.SELFIE) return
+    if (state.mode == CameraMode.PRO ||
+      state.mode == CameraMode.MP_108 ||
+      state.mode == CameraMode.MACRO ||
+      state.selectedLens == TucanaLens.SELFIE
+    ) return
+
     val bounds = CameraCharacteristicsHelper.computeUiZoomBounds(
       activeCameraId = state.capabilities.activeCameraId,
       capabilities = state.capabilities,
     )
     val clamped = zoom.coerceIn(bounds.start, bounds.endInclusive)
     val satSupported = (state.mode == CameraMode.PHOTO || state.mode == CameraMode.VIDEO) &&
-      "10" in state.capabilities.availableIds
+      ("10" in state.capabilities.availableIds && !CameraCharacteristicsHelper.isCameraBlocked("10"))
 
-    if (satSupported && state.selectedLens == TucanaLens.MAIN && clamped > 1.65f) {
+    val ultraWideAvailable = "3" in state.capabilities.availableIds &&
+      !CameraCharacteristicsHelper.isCameraBlocked("3")
+
+    // Smooth MIUI continuous zoom with hysteresis across 1.0x boundary:
+    // [0.6x..0.98x] -> ID 3 (IMX350)
+    // [1.0x..50.0x] -> ID 10 (SAT)
+    if (clamped < 0.98f && ultraWideAvailable) {
+      preferLogicalSat = false
+    } else if (clamped >= 1.02f && satSupported) {
       preferLogicalSat = true
-    } else if (clamped < 0.85f && "3" in state.capabilities.availableIds) {
-      preferLogicalSat = false
-    } else if (state.capabilities.activeCameraId != "10" && state.capabilities.activeCameraId != "6") {
-      preferLogicalSat = false
+    } else if (clamped >= 0.98f && state.capabilities.activeCameraId == "10") {
+      preferLogicalSat = true
     }
 
-    val usingLogical = preferLogicalSat ||
-      state.capabilities.activeCameraId == "10" ||
-      state.capabilities.activeCameraId == "6"
-
-    val nextLens = if (usingLogical) {
-      when {
-        clamped < 0.85f -> TucanaLens.ULTRA_WIDE
-        clamped < 1.65f -> TucanaLens.MAIN
-        clamped < 3.8f -> TucanaLens.TELE_2X
-        else -> TucanaLens.TELE_5X
-      }
-    } else if (state.selectedLens == TucanaLens.MACRO) {
-      TucanaLens.MAIN
-    } else {
-      state.selectedLens
+    val nextLens = when {
+      clamped < 0.98f && ultraWideAvailable -> TucanaLens.ULTRA_WIDE
+      clamped < 1.8f -> TucanaLens.MAIN
+      clamped < 4.5f -> TucanaLens.TELE_2X
+      else -> TucanaLens.TELE_5X
     }
+
     _uiState.update {
       it.copy(
         zoomRatio = clamped,
@@ -342,19 +375,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun toggle108Mp() {
-    preferLogicalSat = false
-    _uiState.update { state ->
-      val enable = !state.is108MpEnabled
-      state.copy(
-        mode = if (enable) CameraMode.PHOTO else state.mode,
-        selectedLens = if (enable) TucanaLens.MAIN else state.selectedLens,
-        zoomRatio = if (enable) 1.0f else state.zoomRatio,
-        aspectRatio = if (enable) AspectRatioOption.RATIO_4_3 else state.aspectRatio,
-        isZoomWheelOpen = false,
-        is108MpEnabled = enable,
-      )
+    val currently108 = _uiState.value.is108MpActive
+    if (currently108) {
+      selectMode(CameraMode.PHOTO)
+    } else {
+      selectMode(CameraMode.MP_108)
     }
-    syncEngineConfig()
   }
 
   fun selectProParam(param: ProParamType?) {
@@ -522,7 +548,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       aspectRatio = s.aspectRatio,
       screenAspect = measuredScreenAspect,
       fNumber = s.portraitFNumber,
-      enable108Mp = s.is108MpEnabled,
+      enable108Mp = s.is108MpActive,
       exposureSteps = s.exposureCompensationSteps,
       proParams = s.proParams,
       proFormat = s.settings.proOutputFormat,

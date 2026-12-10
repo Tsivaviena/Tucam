@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,7 +47,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -60,9 +60,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.camera.model.AspectRatioOption
@@ -71,6 +71,7 @@ import com.example.ui.theme.LeicaAmber
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RecordingRed
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun BottomControlBar(
@@ -89,7 +90,7 @@ fun BottomControlBar(
   val haptic = LocalHapticFeedback.current
   val modes = CameraMode.entries
   val activeIndex = modes.indexOf(activeMode).coerceAtLeast(0)
-  val scrimAlpha = if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.52f else 0.84f
+  val scrimAlpha = if (aspectRatio == AspectRatioOption.FULL_SCREEN) 0.52f else 0.88f
 
   Column(
     modifier = modifier
@@ -98,7 +99,7 @@ fun BottomControlBar(
         Brush.verticalGradient(
           colors = listOf(
             Color.Transparent,
-            Color.Black.copy(alpha = scrimAlpha * 0.65f),
+            Color.Black.copy(alpha = scrimAlpha * 0.68f),
             Color.Black.copy(alpha = scrimAlpha),
           )
         )
@@ -107,21 +108,22 @@ fun BottomControlBar(
       .padding(top = 6.dp, bottom = 14.dp, start = 16.dp, end = 16.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    // Centered iOS / HyperOS continuous finger-tracking horizontal mode wheel
-    val itemWidth = 82.dp
+    // Centered MIUI horizontal draggable mode wheel with amber underline bar
+    val itemWidth = 78.dp
     val density = LocalDensity.current
     val itemWidthPx = with(density) { itemWidth.toPx() }
     var rawDragPx by remember { mutableFloatStateOf(0f) }
     val latestActiveIndex by rememberUpdatedState(activeIndex)
+    val centerSlotOffset = (modes.lastIndex / 2f - activeIndex)
     val animatedShift by animateDpAsState(
-      targetValue = itemWidth * (2 - activeIndex) + with(density) { rawDragPx.toDp() },
+      targetValue = itemWidth * centerSlotOffset + with(density) { rawDragPx.toDp() },
       animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
       label = "mode_carousel_shift",
     )
 
     BoxWithConstraints(
       modifier = Modifier
-        .widthIn(max = 460.dp)
+        .widthIn(max = 500.dp)
         .fillMaxWidth()
         .height(42.dp)
         .clipToBounds()
@@ -162,13 +164,14 @@ fun BottomControlBar(
           val itemAlpha by animateFloatAsState(
             targetValue = when (distance) {
               0 -> 1f
-              1 -> 0.74f
-              else -> 0.36f
+              1 -> 0.78f
+              2 -> 0.48f
+              else -> 0.24f
             },
             label = "mode_alpha",
           )
           val itemScale by animateFloatAsState(
-            targetValue = if (selected) 1.05f else 0.96f,
+            targetValue = if (selected) 1.04f else 0.94f,
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             label = "mode_scale",
           )
@@ -190,15 +193,17 @@ fun BottomControlBar(
             Text(
               text = mode.label,
               style = MaterialTheme.typography.labelLarge,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
               color = if (selected) LeicaAmber else PureWhite,
               textAlign = TextAlign.Center,
               maxLines = 1,
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Box(
               modifier = Modifier
-                .size(if (selected) 4.dp else 0.dp)
-                .clip(CircleShape)
+                .width(if (selected) 16.dp else 0.dp)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
                 .background(if (selected) LeicaAmber else Color.Transparent)
             )
           }
@@ -208,7 +213,7 @@ fun BottomControlBar(
 
     Spacer(modifier = Modifier.height(10.dp))
 
-    // Primary Action Deck: Thumbnail | Shutter | Selfie Switch
+    // MIUI Primary Action Deck: Gallery Thumbnail | MIUI Shutter | Flip Camera
     Row(
       modifier = Modifier
         .widthIn(max = 520.dp)
@@ -222,6 +227,7 @@ fun BottomControlBar(
           .size(48.dp)
           .clip(CircleShape)
           .background(Color.White.copy(alpha = 0.14f))
+          .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
           .clickable(onClick = onLastPhotoClick)
           .testTag("last_photo_button"),
         contentAlignment = Alignment.Center,
@@ -281,7 +287,7 @@ fun BottomControlBar(
 
       Box(
         modifier = Modifier
-          .size(72.dp)
+          .size(74.dp)
           .clip(CircleShape)
           .border(3.dp, PureWhite, CircleShape)
           .pointerInput(Unit) {
