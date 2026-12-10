@@ -46,28 +46,27 @@ object CameraCharacteristicsHelper {
 
   fun discoverReachableIds(cameraManager: CameraManager): List<String> {
     val listed = runCatching { cameraManager.cameraIdList.toList() }.getOrElse { emptyList() }
-    val extras = listOf("2", "3", "4", "5", "6").filter { id ->
+    val extras = listOf("2", "3", "4", "5").filter { id ->
       id !in listed && !isCameraBlocked(id) && probedIdsCache.getOrPut(id) {
         runCatching { cameraManager.getCameraCharacteristics(id) }.isSuccess
       }
     }
     return (listed + extras)
-      .filterNot { isCameraBlocked(it) }
+      .filterNot { it == "6" || isCameraBlocked(it) }
       .distinct()
   }
 
   /**
    * Direct physical sensor routing calibrated against tucana HAL dumpsys:
    * - ID 3 (IMX350): 0.6x ultra-wide
-   * - ID 0 (S5KHMX): 1x main, 108 MP, NIGHT, PRO 1x, safe fallback
-   * - ID 2 (S5K2L7): 2x tele
+   * - ID 0 (S5KHMX): 1x main, 108 MP, NIGHT, PRO 1x, Portrait 1x, safe fallback
+   * - ID 2 (S5K2L7): 2x tele & Portrait 2x
    * - ID 5 (OV08A10): 5x..50x periscope tele with OIS
    * - ID 4 (OV02A10): Macro
-   * - ID 6 (Bokeh role 60): Rear Portrait (fallback to physical lens if blocked)
    * - ID 1 (S5KGD1): 32 MP Selfie
    *
-   * Note: Logical SAT (ID 10) is intentionally bypassed because custom Android 16 HALs
-   * freeze or refuse 5x switches on ID 10.
+   * Note: Logical SAT (ID 10) and Xiaomi private Bokeh (ID 6) are intentionally bypassed
+   * so custom Android 16 HALs never fail with Capteur 6/10 refusé.
    */
   fun resolveTargetCameraId(
     cameraManager: CameraManager,
@@ -98,15 +97,8 @@ object CameraCharacteristicsHelper {
       return findMainBackFallback(cameraManager, available)
     }
 
-    if (mode == CameraMode.PORTRAIT) {
-      if ("6" in available && (lens == TucanaLens.MAIN || lens == TucanaLens.TELE_2X)) {
-        return "6"
-      }
-      if (lens.physicalId in available) return lens.physicalId
-      return findMainBackFallback(cameraManager, available)
-    }
-
     if (lens.physicalId in available) return lens.physicalId
+    if (lens == TucanaLens.TELE_5X && "2" in available) return "2"
     return findMainBackFallback(cameraManager, available)
   }
 

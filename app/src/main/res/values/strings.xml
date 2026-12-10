@@ -67,4 +67,5 @@
     <string name="capture_saving_108mp">Assemblage 108 MP…</string>
     <string name="capture_saving_night">Traitement SuperNight…</string>
     <string name="capture_saved">Enregistré dans DCIM/Camera</string>
+    <string name="zoom_continuous_label">ZOOM CONTINU</string>
 </resources>

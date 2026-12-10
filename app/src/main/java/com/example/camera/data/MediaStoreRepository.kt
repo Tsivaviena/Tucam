@@ -90,6 +90,15 @@ class MediaStoreRepository(private val context: Context) {
     val width = yuvImage.width
     val height = yuvImage.height
     val nv21 = imageToNv21(yuvImage) ?: return null
+    if (width >= 6000 || mode == CameraMode.MP_108) {
+      return saveSuperRes108MpBurst(
+        framesNv21 = listOf(nv21),
+        srcWidth = width,
+        srcHeight = height,
+        orientationDegrees = orientationDegrees,
+        baseName = baseName,
+      )
+    }
     return saveNv21AsJpeg(
       nv21 = nv21,
       width = width,
@@ -112,8 +121,8 @@ class MediaStoreRepository(private val context: Context) {
 
     val frameCount = framesNv21.size.coerceAtMost(4)
     val ref = framesNv21[0]
-    val shifts = IntArray(frameCount * 2)
-    val tmpShift = IntArray(2)
+    val shiftsQuarterPx = IntArray(frameCount * 2)
+    val tmpShift = IntArray(4)
 
     for (i in 1 until frameCount) {
       val conf = TucanaNativeSuite.estimateGlobalShift(
@@ -125,56 +134,90 @@ class MediaStoreRepository(private val context: Context) {
         outShiftDxDy = tmpShift,
       )
       if (conf >= 35) {
-        shifts[i * 2] = tmpShift[0]
-        shifts[i * 2 + 1] = tmpShift[1]
+        shiftsQuarterPx[i * 2] = tmpShift[2]
+        shiftsQuarterPx[i * 2 + 1] = tmpShift[3]
       }
     }
 
     val targetW = TARGET_108MP_W
     val targetH = TARGET_108MP_H
-    val outSize = targetW * targetH + (targetW * targetH) / 2
+    val framesArray = framesNv21.take(frameCount).toTypedArray()
 
-    val superResUri = try {
-      val outNv21 = ByteArray(outSize)
-      val nativeOk = TucanaNativeSuite.superRes108MpNv21(
-        frames = framesNv21.take(frameCount).toTypedArray(),
-        shiftsDxDy = shifts,
-        frameCount = frameCount,
-        srcW = srcWidth,
-        srcH = srcHeight,
-        dstW = targetW,
-        dstH = targetH,
-        sharpenStrength = 0.42f,
-        outNv21 = outNv21,
-      )
-      if (nativeOk) {
-        saveNv21AsJpeg(
-          nv21 = outNv21,
-          width = targetW,
-          height = targetH,
-          orientationDegrees = orientationDegrees,
-          baseName = baseName,
-          quality = 94,
-        )
-      } else {
-        null
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+      put(MediaStore.Images.Media.DISPLAY_NAME, "$baseName.jpg")
+      put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/Camera")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
       }
-    } catch (oom: OutOfMemoryError) {
-      Log.w(TAG, "OOM during 108MP native super-res, falling back cleanly to native sensor frame: ${oom.message}")
-      null
     }
 
-    if (superResUri != null) return superResUri
+    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+    val encodedOk = try {
+      val nativeOk = resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+        TucanaNativeSuite.drizzle108MpToFd(
+          frames = framesArray,
+          shiftsQuarterPx = shiftsQuarterPx,
+          frameCount = frameCount,
+          srcW = srcWidth,
+          srcH = srcHeight,
+          dstW = targetW,
+          dstH = targetH,
+          sharpenStrength = 0.44f,
+          vibrantStrength = 0.65f,
+          jpegQuality = 95,
+          fd = pfd.fd,
+        )
+      } ?: false
 
-    // Safe fallback if native .so is absent or RAM is exhausted
-    return saveNv21AsJpeg(
-      nv21 = ref,
-      width = srcWidth,
-      height = srcHeight,
-      orientationDegrees = orientationDegrees,
-      baseName = baseName,
-      quality = 96,
+      if (nativeOk) {
+        true
+      } else {
+        // Streaming zero-OOM Kotlin JFIF fallback also writes full 12032x9024 JPEG
+        resolver.openOutputStream(uri, "w")?.use { os ->
+          StreamingJpegEncoder.encodeNv21UpscaledToStream(
+            srcNv21 = ref,
+            srcW = srcWidth,
+            srcH = srcHeight,
+            dstW = targetW,
+            dstH = targetH,
+            quality = 94,
+            sharpenStrength = 0.36f,
+            output = os,
+          )
+        } ?: false
+      }
+    } catch (t: Throwable) {
+      Log.w(TAG, "108MP streaming encode failure: ${t.message}")
+      false
+    }
+
+    if (!encodedOk) {
+      runCatching { resolver.delete(uri, null, null) }
+      return null
+    }
+
+    val exifSnapshot = ExifSnapshot(
+      orientation = toExifOrientation(orientationDegrees),
+      tags = mapOf(
+        ExifInterface.TAG_MAKE to Build.MANUFACTURER.ifBlank { "Xiaomi" },
+        ExifInterface.TAG_MODEL to Build.MODEL.ifBlank { "Mi Note 10" },
+        ExifInterface.TAG_PIXEL_X_DIMENSION to targetW.toString(),
+        ExifInterface.TAG_PIXEL_Y_DIMENSION to targetH.toString(),
+      ),
     )
+    runCatching {
+      resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+        writeExifSnapshot(pfd.fileDescriptor, exifSnapshot)
+      }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      values.clear()
+      values.put(MediaStore.Images.Media.IS_PENDING, 0)
+      runCatching { resolver.update(uri, values, null, null) }
+    }
+    return uri
   }
 
   fun saveNv21AsJpeg(
@@ -188,8 +231,11 @@ class MediaStoreRepository(private val context: Context) {
     quality: Int = 96,
   ): Uri? {
     when {
-      mode == CameraMode.NIGHT -> TucanaNativeSuite.processNightNv21(nv21, width, height, 0.85f)
-      zoomRatio >= 4.5f && width <= 4200 -> TucanaNativeSuite.enhanceTeleNv21(nv21, width, height, zoomRatio)
+      mode == CameraMode.NIGHT -> TucanaNativeSuite.processNightNv21(nv21, width, height, 0.88f)
+      mode != CameraMode.PRO -> TucanaNativeSuite.toneMapHdrNv21(nv21, width, height, 0.62f)
+    }
+    if (zoomRatio >= 2.0f && width <= 4200) {
+      TucanaNativeSuite.enhanceTeleNv21(nv21, width, height, zoomRatio)
     }
 
     val outStream = ByteArrayOutputStream((width * height / 6).coerceIn(256_000, 32_000_000))
@@ -254,12 +300,15 @@ class MediaStoreRepository(private val context: Context) {
     fullScreenAspect: Float? = null,
     portraitBokeh: PortraitBokehConfig? = null,
     segmentationProcessor: PortraitSegmentationProcessor? = null,
+    enableLeicaVibrant: Boolean = true,
+    zoomRatio: Float = 1.0f,
   ): Uri? {
     val needsCrop = targetAspectRatio != AspectRatioOption.RATIO_4_3
     val needsBokeh = portraitBokeh != null && portraitBokeh.fNumber < 15.5f
+    val applyLeicaNative = enableLeicaVibrant && TucanaNativeSuite.isEngineLoaded(TucanaNativeSuite.ENGINE_HDR)
 
-    val exifSnapshot = if (needsCrop || needsBokeh) readExifSnapshot(bytes) else null
-    val processed = if (needsCrop || needsBokeh) {
+    val exifSnapshot = if (needsCrop || needsBokeh || applyLeicaNative) readExifSnapshot(bytes) else null
+    val processed = if (needsCrop || needsBokeh || applyLeicaNative) {
       processJpegBytes(
         bytes = bytes,
         targetAspectRatio = targetAspectRatio,
@@ -267,6 +316,8 @@ class MediaStoreRepository(private val context: Context) {
         portraitBokeh = if (needsBokeh) portraitBokeh else null,
         orientation = exifSnapshot?.orientation ?: ExifInterface.ORIENTATION_NORMAL,
         segmentationProcessor = segmentationProcessor,
+        applyLeicaVibrant = applyLeicaNative,
+        zoomRatio = zoomRatio,
       )
     } else {
       ProcessResult(bytes = bytes, normalizedToUpright = false)
@@ -380,6 +431,8 @@ class MediaStoreRepository(private val context: Context) {
     portraitBokeh: PortraitBokehConfig?,
     orientation: Int,
     segmentationProcessor: PortraitSegmentationProcessor?,
+    applyLeicaVibrant: Boolean,
+    zoomRatio: Float,
   ): ProcessResult {
     return runCatching {
       val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -387,6 +440,13 @@ class MediaStoreRepository(private val context: Context) {
       val rawW = boundsOpts.outWidth
       val rawH = boundsOpts.outHeight
       if (rawW <= 0 || rawH <= 0) return ProcessResult(bytes, false)
+
+      // Skip full-bitmap RGBA Leica pass on massive 108MP HAL JPEGs to keep memory low
+      val shouldRunLeicaBitmap = applyLeicaVibrant && rawW < 10000 && rawH < 10000
+      val needsCrop = targetAspectRatio != AspectRatioOption.RATIO_4_3
+      if (!needsCrop && portraitBokeh == null && !shouldRunLeicaBitmap) {
+        return ProcessResult(bytes, false)
+      }
 
       val isSwapped = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
         orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
@@ -439,6 +499,15 @@ class MediaStoreRepository(private val context: Context) {
           },
         )
       } ?: return ProcessResult(bytes, false)
+
+      if (shouldRunLeicaBitmap) {
+        val detail = if (zoomRatio >= 2.0f) 0.34f else 0.22f
+        TucanaNativeSuite.enhanceBitmapLeicaVibrant(
+          bitmap = decoded,
+          toneStrength = 0.68f,
+          detailBoost = detail,
+        )
+      }
 
       var normalizedToUpright = false
       if (portraitBokeh != null) {

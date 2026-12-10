@@ -193,6 +193,7 @@ fun CameraScreen(
           isLensSwitching = uiState.isLensSwitching,
           onSurfaceAvailable = { st -> viewModel.attachSurface(st) },
           onSurfaceDestroyed = { viewModel.detachSurface() },
+          onFrameRendered = viewModel::notifyPreviewFrameRendered,
           onStreamStalled = viewModel::recoverStreamIfStalled,
           onScreenAspectMeasured = viewModel::updateScreenAspect,
           onTapToFocus = { nx, ny -> viewModel.tapToFocus(nx, ny) },
@@ -280,7 +281,6 @@ fun CameraScreen(
               minZoom = effectiveMinZoom,
               maxZoom = effectiveMaxZoom,
               isZoomWheelOpen = uiState.isZoomWheelOpen,
-              onSelectLens = viewModel::selectLens,
               onToggleZoomWheel = viewModel::toggleZoomWheel,
               onZoomChange = { zoom, dragging, openWheel ->
                 viewModel.updateZoomRatio(zoom, dragging = dragging, openWheel = openWheel)

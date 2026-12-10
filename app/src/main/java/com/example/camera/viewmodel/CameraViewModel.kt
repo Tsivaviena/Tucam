@@ -50,6 +50,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   private var timerJob: Job? = null
   private var recordingTimerJob: Job? = null
   private var focusDismissJob: Job? = null
+  private var lensSwitchJob: Job? = null
   private var lastRearLens: TucanaLens = TucanaLens.MAIN
   private var measuredScreenAspect: Float? = null
 
@@ -137,10 +138,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun detachSurface() {
+    lensSwitchJob?.cancel()
     engine.detachPreviewSurface()
   }
 
   fun onAppPaused() {
+    lensSwitchJob?.cancel()
     engine.onAppPaused()
   }
 
@@ -153,8 +156,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     engine.recoverStreamIfStalled()
   }
 
+  fun notifyPreviewFrameRendered() {
+    engine.notifyPreviewFrameRendered()
+  }
+
   fun selectMode(mode: CameraMode) {
     if (_uiState.value.isRecording) return
+    lensSwitchJob?.cancel()
     if (mode != CameraMode.PORTRAIT) {
       _portraitMaskFlow.value = null
     }
@@ -186,6 +194,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
   fun selectLens(lens: TucanaLens) {
     if (_uiState.value.isRecording) return
+    lensSwitchJob?.cancel()
     if (!lens.isFront) {
       lastRearLens = lens
     }
@@ -299,15 +308,54 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       has5x = has5x,
     )
 
-    _uiState.update {
-      it.copy(
-        zoomRatio = clamped,
-        selectedLens = nextLens,
-        isZoomWheelOpen = openWheel,
-        is108MpEnabled = false,
-      )
+    val lensNeedsSwitch = nextLens != state.selectedLens
+    val zoomingDownBelowFloor = clamped < state.selectedLens.defaultZoomRatio
+
+    if (!lensNeedsSwitch || !dragging || zoomingDownBelowFloor) {
+      lensSwitchJob?.cancel()
+      lensSwitchJob = null
+      _uiState.update {
+        it.copy(
+          zoomRatio = clamped,
+          selectedLens = nextLens,
+          isZoomWheelOpen = openWheel,
+          is108MpEnabled = false,
+        )
+      }
+      syncEngineConfig()
+    } else {
+      // Smooth continuous digital zoom while dragging upward across optical boundaries;
+      // defer physical CameraDevice switch by 140ms so rapid pinches/swipes never stutter.
+      _uiState.update {
+        it.copy(
+          zoomRatio = clamped,
+          isZoomWheelOpen = openWheel,
+          is108MpEnabled = false,
+        )
+      }
+      syncEngineConfig()
+      lensSwitchJob?.cancel()
+      lensSwitchJob = viewModelScope.launch {
+        delay(140L)
+        val latest = _uiState.value
+        val settledBounds = CameraCharacteristicsHelper.computeUiZoomBounds(
+          activeCameraId = latest.capabilities.activeCameraId,
+          capabilities = latest.capabilities,
+        )
+        val settledZoom = latest.zoomRatio.coerceIn(settledBounds.start, settledBounds.endInclusive)
+        val settledLens = TucanaNativeSuite.selectPhysicalLensForZoom(
+          zoomRatio = settledZoom,
+          currentLens = latest.selectedLens,
+          hasUw = hasUw,
+          has2x = has2x,
+          has5x = has5x,
+        )
+        if (settledLens != latest.selectedLens) {
+          _uiState.update { it.copy(selectedLens = settledLens) }
+          syncEngineConfig()
+        }
+      }
     }
-    syncEngineConfig()
   }
 
   fun updatePortraitFNumber(fNumber: Float) {
@@ -564,6 +612,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     timerJob?.cancel()
     recordingTimerJob?.cancel()
     focusDismissJob?.cancel()
+    lensSwitchJob?.cancel()
     engine.release()
   }
 }

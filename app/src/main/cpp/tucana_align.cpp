@@ -72,6 +72,17 @@ uint64_t computeRowSad(const uint8_t* a, const uint8_t* b, int len) {
     return total;
 }
 
+// Quadratic sub-pixel refinement around SAD minimum -> returns quarter-pixel offset in [-2, +2]
+int refineQuarterPixelOffset(uint64_t leftSad, uint64_t centerSad, uint64_t rightSad) {
+    const double sL = static_cast<double>(leftSad);
+    const double sC = static_cast<double>(centerSad);
+    const double sR = static_cast<double>(rightSad);
+    const double denom = 2.0 * (sL - 2.0 * sC + sR);
+    if (denom <= 1e-3) return 0;
+    const double delta = std::max(-0.5, std::min(0.5, (sL - sR) / denom));
+    return clampi(static_cast<int>(std::llround(delta * 4.0)), -2, 2);
+}
+
 } // namespace
 
 extern "C" JNIEXPORT jint JNICALL
@@ -86,7 +97,8 @@ Java_com_example_camera_turbo_TucanaNativeSuite_nativeEstimateGlobalShift(
     jintArray outShiftDxDy
 ) {
     if (!refNv21 || !movNv21 || !outShiftDxDy || width < 32 || height < 32) return 0;
-    if (env->GetArrayLength(outShiftDxDy) < 2) return 0;
+    const jsize outLen = env->GetArrayLength(outShiftDxDy);
+    if (outLen < 2) return 0;
 
     const jsize ySize = static_cast<jsize>(width) * static_cast<jsize>(height);
     if (env->GetArrayLength(refNv21) < ySize || env->GetArrayLength(movNv21) < ySize) return 0;
@@ -123,24 +135,37 @@ Java_com_example_camera_turbo_TucanaNativeSuite_nativeEstimateGlobalShift(
         }
     }
 
-    // Refine at full resolution around 4x coarse shift in central patch (512x512)
+    // Refine at full resolution around 4x coarse shift in central 512x512 patch + quarter-pixel parabola
     const int patchW = std::min(512, width - 2 * maxShift - 16);
     const int patchH = std::min(512, height - 2 * maxShift - 16);
     int fullDx = bestDx * 4;
     int fullDy = bestDy * 4;
+    int qxOffset = 0;
+    int qyOffset = 0;
 
     if (patchW >= 64 && patchH >= 64) {
         const int startX = (width - patchW) / 2;
         const int startY = (height - patchH) / 2;
-        const int span = patchW + 16;
 
         std::vector<uint8_t> refPatch(static_cast<size_t>(patchH) * static_cast<size_t>(patchW));
-        std::vector<uint8_t> movBand(static_cast<size_t>(span));
+        std::vector<uint8_t> movBand(static_cast<size_t>(patchW));
 
         for (int r = 0; r < patchH; ++r) {
             const jsize off = static_cast<jsize>(startY + r) * static_cast<jsize>(width) + startX;
             env->GetByteArrayRegion(refNv21, off, patchW, reinterpret_cast<jbyte*>(refPatch.data() + static_cast<size_t>(r) * patchW));
         }
+
+        auto evalPatchSad = [&](int dx, int dy) -> uint64_t {
+            uint64_t sad = 0;
+            for (int r = 0; r < patchH; r += 2) {
+                const int my = clampi(startY + r + dy, 0, height - 1);
+                const int mx = clampi(startX + dx, 0, width - patchW);
+                const jsize off = static_cast<jsize>(my) * static_cast<jsize>(width) + mx;
+                env->GetByteArrayRegion(movNv21, off, patchW, reinterpret_cast<jbyte*>(movBand.data()));
+                sad += computeRowSad(refPatch.data() + static_cast<size_t>(r) * patchW, movBand.data(), patchW);
+            }
+            return sad;
+        };
 
         uint64_t fineBest = UINT64_MAX;
         const int baseDx = fullDx;
@@ -148,14 +173,7 @@ Java_com_example_camera_turbo_TucanaNativeSuite_nativeEstimateGlobalShift(
         for (int dy = baseDy - 3; dy <= baseDy + 3; ++dy) {
             for (int dx = baseDx - 3; dx <= baseDx + 3; ++dx) {
                 if (std::abs(dx) > maxShift || std::abs(dy) > maxShift) continue;
-                uint64_t sad = 0;
-                for (int r = 0; r < patchH; r += 2) {
-                    const int my = clampi(startY + r + dy, 0, height - 1);
-                    const int mx = clampi(startX + dx, 0, width - patchW);
-                    const jsize off = static_cast<jsize>(my) * static_cast<jsize>(width) + mx;
-                    env->GetByteArrayRegion(movNv21, off, patchW, reinterpret_cast<jbyte*>(movBand.data()));
-                    sad += computeRowSad(refPatch.data() + static_cast<size_t>(r) * patchW, movBand.data(), patchW);
-                }
+                const uint64_t sad = evalPatchSad(dx, dy);
                 if (sad < fineBest) {
                     fineBest = sad;
                     fullDx = dx;
@@ -163,13 +181,26 @@ Java_com_example_camera_turbo_TucanaNativeSuite_nativeEstimateGlobalShift(
                 }
             }
         }
+
+        if (outLen >= 4 && fineBest < UINT64_MAX) {
+            const uint64_t leftX = evalPatchSad(clampi(fullDx - 1, -maxShift, maxShift), fullDy);
+            const uint64_t rightX = evalPatchSad(clampi(fullDx + 1, -maxShift, maxShift), fullDy);
+            const uint64_t topY = evalPatchSad(fullDx, clampi(fullDy - 1, -maxShift, maxShift));
+            const uint64_t botY = evalPatchSad(fullDx, clampi(fullDy + 1, -maxShift, maxShift));
+            qxOffset = refineQuarterPixelOffset(leftX, fineBest, rightX);
+            qyOffset = refineQuarterPixelOffset(topY, fineBest, botY);
+        }
     }
 
-    jint res[2] = { fullDx, fullDy };
-    env->SetIntArrayRegion(outShiftDxDy, 0, 2, res);
+    if (outLen >= 4) {
+        jint res[4] = { fullDx, fullDy, fullDx * 4 + qxOffset, fullDy * 4 + qyOffset };
+        env->SetIntArrayRegion(outShiftDxDy, 0, 4, res);
+    } else {
+        jint res[2] = { fullDx, fullDy };
+        env->SetIntArrayRegion(outShiftDxDy, 0, 2, res);
+    }
 
     const uint64_t pixelsCompared = static_cast<uint64_t>(roiW) * static_cast<uint64_t>((roiH + 1) / 2);
     const double avgDiff = pixelsCompared > 0 ? static_cast<double>(bestSad) / static_cast<double>(pixelsCompared) : 255.0;
-    const int confidence = clampi(static_cast<int>(100.0 - avgDiff * 2.2), 0, 100);
-    return confidence;
+    return clampi(static_cast<int>(100.0 - avgDiff * 2.2), 0, 100);
 }

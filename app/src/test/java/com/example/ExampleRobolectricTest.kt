@@ -186,7 +186,9 @@ class ExampleRobolectricTest {
     assertEquals("4", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.MACRO, TucanaLens.MAIN))
     assertEquals("0", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.MP_108, TucanaLens.MAIN))
     assertEquals("1", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.SELFIE))
-    assertEquals("6", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.MAIN))
+    assertEquals("0", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.MAIN))
+    assertEquals("2", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.TELE_2X))
     assertEquals("1", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.SELFIE))
+    assertFalse("6" in CameraCharacteristicsHelper.discoverReachableIds(cm))
   }
 }

@@ -1,9 +1,6 @@
 package com.example.camera.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -17,11 +14,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -76,7 +75,6 @@ fun LensSelectorAndDial(
   minZoom: Float,
   maxZoom: Float,
   isZoomWheelOpen: Boolean,
-  onSelectLens: (TucanaLens) -> Unit,
   onToggleZoomWheel: () -> Unit,
   onZoomChange: (Float, Boolean, Boolean) -> Unit,
   onCloseWheel: () -> Unit,
@@ -110,93 +108,70 @@ fun LensSelectorAndDial(
       )
     }
 
-    // Authentic MIUI 4-stop optical zoom capsule: 0.6 · 1x · 2 · 5
-    // Supports continuous horizontal drag across the entire capsule (0.6x -> 50x).
-    val lenses = listOf(
-      TucanaLens.ULTRA_WIDE,
-      TucanaLens.MAIN,
-      TucanaLens.TELE_2X,
-      TucanaLens.TELE_5X,
-    )
+    if (canUseZoomWheel) {
+      var dragZoomAccum by remember { mutableFloatStateOf(zoomRatio) }
+      var lastHapticBucket by remember { mutableFloatStateOf(-1f) }
 
-    var dragZoomAccum by remember { mutableFloatStateOf(zoomRatio) }
-    var lastHapticBucket by remember { mutableFloatStateOf(-1f) }
-
-    Row(
-      modifier = Modifier
-        .clip(RoundedCornerShape(22.dp))
-        .background(Color(0x78000000))
-        .pointerInput(canUseZoomWheel, safeMin, safeMax) {
-          if (!canUseZoomWheel) return@pointerInput
-          detectHorizontalDragGestures(
-            onDragStart = {
-              dragZoomAccum = latestZoom.coerceIn(safeMin, safeMax)
-              onZoomChange(dragZoomAccum, true, true)
-            },
-            onHorizontalDrag = { _, dragAmount ->
-              val factor = exp(-dragAmount / 220f)
-              dragZoomAccum = (dragZoomAccum * factor).coerceIn(safeMin, safeMax)
-              val bucket = (ln(dragZoomAccum) * 8f).roundToInt().toFloat()
-              if (bucket != lastHapticBucket) {
-                lastHapticBucket = bucket
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              }
-              onZoomChange(dragZoomAccum, true, true)
-            },
-            onDragEnd = {
-              onZoomChange(dragZoomAccum, false, true)
-            },
-            onDragCancel = {
-              onZoomChange(dragZoomAccum, false, true)
-            },
-          )
-        }
-        .padding(horizontal = 6.dp, vertical = 4.dp)
-        .testTag("lens_selector_row"),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      lenses.forEach { lens ->
-        val isSelected = selectedLens == lens
-        val scale by animateFloatAsState(
-          targetValue = if (isSelected) 1.06f else 0.94f,
-          animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-          label = "lens_pill_scale",
-        )
-        val labelText = when {
-          isSelected && canUseZoomWheel -> formatZoomLabel(zoomRatio)
-          else -> lens.shortLabel
-        }
-
+      Row(
+        modifier = Modifier
+          .widthIn(min = 128.dp)
+          .heightIn(min = 48.dp)
+          .clip(RoundedCornerShape(24.dp))
+          .background(Color(0x900C0D12))
+          .border(1.dp, SubtleBorder, RoundedCornerShape(24.dp))
+          .pointerInput(safeMin, safeMax) {
+            detectHorizontalDragGestures(
+              onDragStart = {
+                dragZoomAccum = latestZoom.coerceIn(safeMin, safeMax)
+                onZoomChange(dragZoomAccum, true, true)
+              },
+              onHorizontalDrag = { _, dragAmount ->
+                val factor = exp(-dragAmount / 210f)
+                dragZoomAccum = (dragZoomAccum * factor).coerceIn(safeMin, safeMax)
+                val bucket = (ln(dragZoomAccum) * 10f).roundToInt().toFloat()
+                if (bucket != lastHapticBucket) {
+                  lastHapticBucket = bucket
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                onZoomChange(dragZoomAccum, true, true)
+              },
+              onDragEnd = {
+                onZoomChange(dragZoomAccum, false, true)
+              },
+              onDragCancel = {
+                onZoomChange(dragZoomAccum, false, true)
+              },
+            )
+          }
+          .clickable {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onToggleZoomWheel()
+          }
+          .padding(horizontal = 18.dp, vertical = 10.dp)
+          .testTag("continuous_zoom_pill"),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         Box(
           modifier = Modifier
-            .size(38.dp)
-            .scale(scale)
+            .size(4.dp)
             .clip(CircleShape)
-            .background(if (isSelected) Color(0xCC1E2026) else Color.Transparent)
-            .border(
-              width = if (isSelected) 1.2.dp else 0.dp,
-              color = if (isSelected) LeicaAmber else Color.Transparent,
-              shape = CircleShape,
-            )
-            .clickable {
-              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              if (isSelected && canUseZoomWheel) {
-                onToggleZoomWheel()
-              } else {
-                onSelectLens(lens)
-              }
-            }
-            .testTag("lens_${lens.physicalId}"),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = labelText,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            color = if (isSelected) LeicaAmber else PureWhite.copy(alpha = 0.88f),
-          )
-        }
+            .background(OpticalGray.copy(alpha = 0.65f)),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+          text = formatZoomLabel(zoomRatio),
+          style = MaterialTheme.typography.titleSmall,
+          maxLines = 1,
+          color = LeicaAmber,
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Box(
+          modifier = Modifier
+            .size(4.dp)
+            .clip(CircleShape)
+            .background(OpticalGray.copy(alpha = 0.65f)),
+        )
       }
     }
   }
@@ -226,21 +201,20 @@ private fun MiuiContinuousZoomArc(
       .padding(bottom = 8.dp)
       .width(320.dp)
       .clip(RoundedCornerShape(26.dp))
-      .background(Color(0x9E0A0B0F))
+      .background(Color(0xA80A0B0F))
+      .border(0.8.dp, SubtleBorder, RoundedCornerShape(26.dp))
       .padding(top = 8.dp, bottom = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    val presets = listOf(0.6f, 1f, 2f, 5f, 10f, 50f).filter { it >= minZoom - 0.05f && it <= maxZoom + 0.05f }
-
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 14.dp),
+        .padding(horizontal = 16.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = "ZOOM CONTINU",
+        text = stringResource(R.string.zoom_continuous_label),
         style = MaterialTheme.typography.labelSmall,
         color = OpticalGray,
       )
@@ -265,44 +239,10 @@ private fun MiuiContinuousZoomArc(
       }
     }
 
-    if (presets.size >= 2) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        presets.forEach { preset ->
-          val active = abs(effectiveDisplayZoom - preset) < (if (preset >= 10f) 0.9f else 0.22f)
-          val label = if (preset < 1f) String.format(Locale.US, "%.1fx", preset) else "${preset.roundToInt()}x"
-          Box(
-            modifier = Modifier
-              .clip(RoundedCornerShape(10.dp))
-              .background(if (active) LeicaAmber else Color.White.copy(alpha = 0.12f))
-              .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                dragZoom = preset.coerceIn(minZoom, maxZoom)
-                onZoomChange(dragZoom, false, true)
-              }
-              .padding(horizontal = 8.dp, vertical = 4.dp)
-              .testTag("zoom_preset_${label.replace('.', '_')}"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = label,
-              style = MaterialTheme.typography.labelSmall,
-              color = if (active) Color.Black else PureWhite,
-            )
-          }
-        }
-      }
-    }
-
     Box(
       modifier = Modifier
         .fillMaxWidth()
-        .height(84.dp)
+        .height(86.dp)
         .pointerInput(minZoom, maxZoom) {
           detectHorizontalDragGestures(
             onDragStart = {
@@ -312,9 +252,9 @@ private fun MiuiContinuousZoomArc(
             onHorizontalDrag = { _, dragAmount ->
               val currentNorm = ((ln(dragZoom.coerceIn(minZoom, maxZoom)) - logMin) / logSpan)
                 .coerceIn(0f, 1f)
-              val nextNorm = (currentNorm - dragAmount / 500f).coerceIn(0f, 1f)
+              val nextNorm = (currentNorm - dragAmount / 520f).coerceIn(0f, 1f)
               dragZoom = exp(logMin + nextNorm * logSpan).coerceIn(minZoom, maxZoom)
-              val tickIndex = (nextNorm * 28f).roundToInt().toFloat()
+              val tickIndex = (nextNorm * 32f).roundToInt().toFloat()
               if (tickIndex != lastStopIndex) {
                 lastStopIndex = tickIndex
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -333,7 +273,7 @@ private fun MiuiContinuousZoomArc(
         }
         .testTag("zoom_wheel_canvas"),
     ) {
-      Canvas(modifier = Modifier.fillMaxWidth().height(84.dp)) {
+      Canvas(modifier = Modifier.fillMaxWidth().height(86.dp)) {
         val centerX = size.width / 2f
         val radius = size.width * 0.72f
         val arcCenterY = radius + 16.dp.toPx()
@@ -351,8 +291,8 @@ private fun MiuiContinuousZoomArc(
           style = Stroke(width = 1.dp.toPx()),
         )
 
-        val totalTicks = 48
-        val sweepDeg = 80f
+        val totalTicks = 54
+        val sweepDeg = 82f
         for (i in 0..totalTicks) {
           val tickNorm = i.toFloat() / totalTicks.toFloat()
           val angleDeg = -90f + (tickNorm - norm) * sweepDeg
@@ -391,10 +331,10 @@ private fun MiuiContinuousZoomArc(
   }
 }
 
-private fun formatZoomLabel(zoom: Float): String {
+internal fun formatZoomLabel(zoom: Float): String {
   return when {
     zoom >= 9.95f -> "${zoom.roundToInt()}x"
-    zoom >= 0.95f && abs(zoom - zoom.roundToInt()) < 0.06f -> "${zoom.roundToInt()}x"
+    zoom >= 0.95f && abs(zoom - zoom.roundToInt()) < 0.05f -> "${zoom.roundToInt()}.0x"
     else -> String.format(Locale.US, "%.1fx", zoom)
   }
 }

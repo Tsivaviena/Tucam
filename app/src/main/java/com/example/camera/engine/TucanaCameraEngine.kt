@@ -60,6 +60,7 @@ class TucanaCameraEngine(
   companion object {
     private const val TAG = "TucanaCameraEngine"
     private const val CLOSE_WATCHDOG_MS = 3500L
+    private const val FIRST_FRAME_WATCHDOG_MS = 1500L
     private const val BURST_TIMEOUT_MS = 2200L
     private const val MAX_RECOVERY_ATTEMPTS = 4
     private const val OPMODE_QCFA = 0x8009
@@ -84,12 +85,14 @@ class TucanaCameraEngine(
 
   private val openGeneration = AtomicLong(0L)
   private val sessionGeneration = AtomicLong(0L)
+  private val awaitingFirstFrame = AtomicBoolean(false)
   private val isClosing = AtomicBoolean(false)
   private val repeatingUpdateQueued = AtomicBoolean(false)
 
   private var isAppPaused: Boolean = false
   private var previewSurfaceTexture: SurfaceTexture? = null
   private var previewSurface: Surface? = null
+  private var previewSurfaceOwnerId: String? = null
   private var configuredPreviewSize: Size? = null
 
   private var cameraDevice: CameraDevice? = null
@@ -97,6 +100,7 @@ class TucanaCameraEngine(
   private var pendingOpenCameraId: String? = null
   private var pendingOpenGen: Long = 0L
   private var closeWatchdogRunnable: Runnable? = null
+  private var firstFrameWatchdogRunnable: Runnable? = null
   private var recoveryRunnable: Runnable? = null
 
   private var captureSession: CameraCaptureSession? = null
@@ -208,12 +212,34 @@ class TucanaCameraEngine(
       if (isClosing.get() || isAppPaused || mediaRecorder != null) return@post
       if (previewSurfaceTexture == null) return@post
       if (closingCameraDevice != null || pendingOpenCameraId != null) return@post
+      val activeId = currentCameraId ?: "0"
       if (cameraDevice == null || captureSession == null || previewSurface?.isValid != true) {
         Log.w(TAG, "Stream watchdog detected inactive pipeline; cleanly reopening sensor")
         runCatching { previewSurface?.release() }
         previewSurface = null
+        previewSurfaceOwnerId = null
         reopenCameraLocked()
+      } else if (activeId != "0" && activeId != "1") {
+        // Active auxiliary sensor has open session yet stopped producing frames -> fall back cleanly
+        Log.w(TAG, "Auxiliary sensor $activeId stalled in live stream; failing over cleanly")
+        CameraCharacteristicsHelper.markCameraBlocked(activeId)
+        val fallbackId = if (activeId == "5" && currentZoomRatio >= 2.0f && !CameraCharacteristicsHelper.isCameraBlocked("2")) "2" else "0"
+        reopenCameraLocked(fallbackId)
+      } else {
+        Log.w(TAG, "Main sensor stream stalled; resetting surface and session")
+        runCatching { previewSurface?.release() }
+        previewSurface = null
+        previewSurfaceOwnerId = null
+        createCaptureSessionLocked()
       }
+    }
+  }
+
+  fun notifyPreviewFrameRendered() {
+    if (!awaitingFirstFrame.getAndSet(false)) return
+    cameraHandler.post {
+      cancelFirstFrameWatchdogLocked()
+      onLensSwitching(false)
     }
   }
 
@@ -901,6 +927,34 @@ class TucanaCameraEngine(
     cameraHandler.postDelayed(r, CLOSE_WATCHDOG_MS)
   }
 
+  private fun scheduleFirstFrameWatchdogLocked(expectedSessionGen: Long, activeId: String) {
+    cancelFirstFrameWatchdogLocked()
+    awaitingFirstFrame.set(true)
+    val r = Runnable {
+      if (isClosing.get() || isAppPaused || expectedSessionGen != sessionGeneration.get()) return@Runnable
+      if (!awaitingFirstFrame.getAndSet(false)) return@Runnable
+
+      if (activeId != "0" && activeId != "1") {
+        Log.w(TAG, "Sensor $activeId timed out before delivering first frame (1.5s); seamless failover")
+        CameraCharacteristicsHelper.markCameraBlocked(activeId)
+        val fallbackId = when {
+          activeId == "5" && currentZoomRatio >= 1.9f && !CameraCharacteristicsHelper.isCameraBlocked("2") -> "2"
+          else -> "0"
+        }
+        reopenCameraLocked(fallbackId)
+      } else {
+        onLensSwitching(false)
+      }
+    }
+    firstFrameWatchdogRunnable = r
+    cameraHandler.postDelayed(r, FIRST_FRAME_WATCHDOG_MS)
+  }
+
+  private fun cancelFirstFrameWatchdogLocked() {
+    firstFrameWatchdogRunnable?.let { cameraHandler.removeCallbacks(it) }
+    firstFrameWatchdogRunnable = null
+  }
+
   private fun cancelCloseWatchdogLocked() {
     closeWatchdogRunnable?.let { cameraHandler.removeCallbacks(it) }
     closeWatchdogRunnable = null
@@ -913,25 +967,29 @@ class TucanaCameraEngine(
 
   private fun cancelTimersLocked() {
     cancelCloseWatchdogLocked()
+    cancelFirstFrameWatchdogLocked()
     cancelBurstTimerLocked()
     recoveryRunnable?.let { cameraHandler.removeCallbacks(it) }
     recoveryRunnable = null
   }
 
-  private fun ensurePreviewSurfaceLocked(previewSize: Size): Surface? {
+  private fun ensurePreviewSurfaceLocked(previewSize: Size, activeCameraId: String): Surface? {
     val st = previewSurfaceTexture ?: return null
     val existing = previewSurface
-    if (existing != null && existing.isValid) {
+    // Always allocate a fresh Surface when switching physical CameraDevice IDs to avoid CamX BufferQueue deadlocks
+    if (existing != null && existing.isValid && previewSurfaceOwnerId == activeCameraId) {
       if (configuredPreviewSize != previewSize) {
         runCatching { st.setDefaultBufferSize(previewSize.width, previewSize.height) }
         configuredPreviewSize = previewSize
       }
       return existing
     }
-    runCatching { st.setDefaultBufferSize(previewSize.width, previewSize.height) }
     runCatching { existing?.release() }
+    previewSurface = null
+    runCatching { st.setDefaultBufferSize(previewSize.width, previewSize.height) }
     val newSurface = Surface(st)
     previewSurface = newSurface
+    previewSurfaceOwnerId = activeCameraId
     configuredPreviewSize = previewSize
     return newSurface
   }
@@ -953,7 +1011,7 @@ class TucanaCameraEngine(
     releaseReadersLocked()
 
     val previewSize = CameraCharacteristicsHelper.choosePreviewSize(chars)
-    val pSurface = ensurePreviewSurfaceLocked(previewSize) ?: return
+    val pSurface = ensurePreviewSurfaceLocked(previewSize, activeId) ?: return
 
     val highResPlan = if (is108Mp) {
       CameraCharacteristicsHelper.choose108MpPlan(chars, highRes108Tier)
@@ -1085,6 +1143,8 @@ class TucanaCameraEngine(
               fullScreenAspect = screenAspectSnap,
               portraitBokeh = bokehCfg,
               segmentationProcessor = portraitProcessor,
+              enableLeicaVibrant = modeSnap != CameraMode.PRO,
+              zoomRatio = zoomSnap,
             )
             onStatusMessage(null)
             if (uri != null) {
@@ -1185,8 +1245,8 @@ class TucanaCameraEngine(
         }
         mainRecoveryAttempts = 0
         captureSession = session
+        scheduleFirstFrameWatchdogLocked(sGen, activeId)
         updateRepeatingPreviewLocked()
-        onLensSwitching(false)
       }
 
       override fun onConfigureFailed(session: CameraCaptureSession) {
@@ -1437,6 +1497,7 @@ class TucanaCameraEngine(
     val disableHdrForStability = currentMode == CameraMode.MACRO ||
       currentLens == TucanaLens.MACRO ||
       is108Mp ||
+      (!isStillCapture && (currentCameraId == "5" || currentCameraId == "2")) ||
       (currentCameraId == "5" && isZoomWheelDragging)
     val effectiveHdr = if (disableHdrForStability) HdrMode.OFF else currentHdr
     when (effectiveHdr) {
@@ -1589,8 +1650,11 @@ class TucanaCameraEngine(
   }
 
   private fun closeSessionOnlyLocked() {
+    awaitingFirstFrame.set(false)
+    cancelFirstFrameWatchdogLocked()
     captureSession?.let { sess ->
       runCatching { sess.stopRepeating() }
+      runCatching { sess.abortCaptures() }
       runCatching { sess.close() }
     }
     captureSession = null

@@ -163,4 +163,49 @@ class ExampleUnitTest {
     assertEquals(3840, entries[2].width)
     assertEquals(30, entries[2].targetFps)
   }
+
+  @Test
+  fun streamingJpegEncoderWritesValidDecodableBaselineJpeg() {
+    val srcW = 64
+    val srcH = 48
+    val dstW = 128
+    val dstH = 96
+    val nv21 = ByteArray(srcW * srcH + (srcW * srcH) / 2)
+    // Synthetic gradient + checkerboard pattern in Y plane and neutral-warm chroma
+    for (y in 0 until srcH) {
+      for (x in 0 until srcW) {
+        val luma = ((x * 3 + y * 4 + if (((x / 4) + (y / 4)) % 2 == 0) 24 else 0) and 0xFF)
+        nv21[y * srcW + x] = luma.toByte()
+      }
+    }
+    val uvStart = srcW * srcH
+    for (i in 0 until (srcW * srcH) / 4) {
+      nv21[uvStart + i * 2] = 142.toByte()     // V (Cr)
+      nv21[uvStart + i * 2 + 1] = 116.toByte() // U (Cb)
+    }
+
+    val out = java.io.ByteArrayOutputStream()
+    val encoded = com.example.camera.data.StreamingJpegEncoder.encodeNv21UpscaledToStream(
+      srcNv21 = nv21,
+      srcW = srcW,
+      srcH = srcH,
+      dstW = dstW,
+      dstH = dstH,
+      quality = 95,
+      sharpenStrength = 0.35f,
+      output = out,
+    )
+    assertTrue(encoded)
+    val bytes = out.toByteArray()
+    assertTrue(bytes.size > 500)
+    // Verify SOI (0xFF 0xD8) and EOI (0xFF 0xD9)
+    assertEquals(0xFF, bytes[0].toInt() and 0xFF)
+    assertEquals(0xD8, bytes[1].toInt() and 0xFF)
+    assertEquals(0xFF, bytes[bytes.size - 2].toInt() and 0xFF)
+    assertEquals(0xD9, bytes[bytes.size - 1].toInt() and 0xFF)
+
+    val decoded = javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(bytes))
+    assertEquals(dstW, decoded.width)
+    assertEquals(dstH, decoded.height)
+  }
 }

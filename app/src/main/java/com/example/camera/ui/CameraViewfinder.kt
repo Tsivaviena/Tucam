@@ -17,9 +17,11 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -57,8 +59,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -104,6 +109,7 @@ fun CameraViewfinder(
   isLensSwitching: Boolean,
   onSurfaceAvailable: (SurfaceTexture) -> Unit,
   onSurfaceDestroyed: () -> Unit,
+  onFrameRendered: () -> Unit,
   onStreamStalled: () -> Unit,
   onScreenAspectMeasured: (Float) -> Unit,
   onTapToFocus: (Float, Float) -> Unit,
@@ -117,21 +123,41 @@ fun CameraViewfinder(
   val latestMaxZoom by rememberUpdatedState(maxZoom.coerceAtLeast(minZoom + 0.5f))
   val latestCanPinch by rememberUpdatedState(canPinchZoom && !isFrontCamera)
   val latestIsBusy by rememberUpdatedState(isBusy)
+  val latestIsLensSwitching by rememberUpdatedState(isLensSwitching)
   val latestOnPinchZoom by rememberUpdatedState(onPinchZoom)
   val latestOnTapToFocus by rememberUpdatedState(onTapToFocus)
   val latestOnStreamStalled by rememberUpdatedState(onStreamStalled)
+  val latestOnFrameRendered by rememberUpdatedState(onFrameRendered)
   var isPinchingZoom by remember { mutableStateOf(false) }
   var lastFrameTickMs by remember { mutableLongStateOf(0L) }
+  var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+  var switchSnapshotBitmap by remember { mutableStateOf<Bitmap?>(null) }
+  var snapshotAnchorZoom by remember { mutableFloatStateOf(1f) }
+
+  LaunchedEffect(isLensSwitching) {
+    if (isLensSwitching) {
+      val tv = textureViewRef
+      if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
+        snapshotAnchorZoom = latestZoomRatio.coerceAtLeast(0.5f)
+        val snapW = (tv.width / 2).coerceIn(180, 720)
+        val snapH = (tv.height / 2).coerceIn(240, 960)
+        switchSnapshotBitmap = runCatching { tv.getBitmap(snapW, snapH) }.getOrNull()
+      }
+    } else if (switchSnapshotBitmap != null) {
+      delay(220L)
+      switchSnapshotBitmap = null
+    }
+  }
 
   LaunchedEffect(Unit) {
     while (true) {
-      delay(2500L)
-      if (latestIsBusy) {
+      delay(1600L)
+      if (latestIsBusy || latestIsLensSwitching) {
         lastFrameTickMs = System.currentTimeMillis()
         continue
       }
       val lastTick = lastFrameTickMs
-      if (lastTick > 0L && System.currentTimeMillis() - lastTick > 4500L) {
+      if (lastTick > 0L && System.currentTimeMillis() - lastTick > 2800L) {
         lastFrameTickMs = System.currentTimeMillis()
         latestOnStreamStalled()
       }
@@ -270,6 +296,7 @@ fun CameraViewfinder(
         factory = { ctx ->
           TextureView(ctx).apply {
             isOpaque = true
+            textureViewRef = this
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
               override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                 lastFrameTickMs = System.currentTimeMillis()
@@ -289,6 +316,9 @@ fun CameraViewfinder(
 
               override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
                 lastFrameTickMs = System.currentTimeMillis()
+                if (latestIsLensSwitching) {
+                  latestOnFrameRendered()
+                }
               }
             }
           }
@@ -338,11 +368,27 @@ fun CameraViewfinder(
 
       AnimatedVisibility(
         visible = isLensSwitching,
-        enter = fadeIn(androidx.compose.animation.core.tween(60)),
-        exit = fadeOut(androidx.compose.animation.core.tween(160)),
+        enter = fadeIn(tween(35)),
+        exit = fadeOut(tween(180)),
         modifier = Modifier.fillMaxSize(),
       ) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        val snap = switchSnapshotBitmap
+        if (snap != null && !snap.isRecycled) {
+          val relScale = (zoomRatio / snapshotAnchorZoom.coerceAtLeast(0.5f)).coerceIn(0.6f, 2.2f)
+          Image(
+            bitmap = snap.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                scaleX = relScale
+                scaleY = relScale
+              },
+          )
+        } else {
+          Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+        }
       }
 
       AnimatedVisibility(

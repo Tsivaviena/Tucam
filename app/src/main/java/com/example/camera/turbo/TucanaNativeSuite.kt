@@ -267,6 +267,37 @@ object TucanaNativeSuite {
     }.getOrDefault(false)
   }
 
+  fun drizzle108MpToFd(
+    frames: Array<ByteArray>,
+    shiftsQuarterPx: IntArray,
+    frameCount: Int,
+    srcW: Int,
+    srcH: Int,
+    dstW: Int,
+    dstH: Int,
+    sharpenStrength: Float = 0.42f,
+    vibrantStrength: Float = 0.65f,
+    jpegQuality: Int = 95,
+    fd: Int,
+  ): Boolean {
+    if (!isEngineLoaded(ENGINE_REMOSAIC) || fd < 0) return false
+    return runCatching {
+      nativeDrizzle108MpToFd(
+        frames,
+        shiftsQuarterPx,
+        frameCount,
+        srcW,
+        srcH,
+        dstW,
+        dstH,
+        sharpenStrength,
+        vibrantStrength,
+        jpegQuality,
+        fd,
+      )
+    }.getOrDefault(false)
+  }
+
   fun enhanceTeleNv21(
     nv21: ByteArray,
     width: Int,
@@ -300,6 +331,17 @@ object TucanaNativeSuite {
     if (!isEngineLoaded(ENGINE_HDR)) return false
     return runCatching {
       nativeToneMapHdrNv21(nv21, width, height, strength)
+    }.getOrDefault(false)
+  }
+
+  fun enhanceBitmapLeicaVibrant(
+    bitmap: Bitmap,
+    toneStrength: Float = 0.68f,
+    detailBoost: Float = 0.24f,
+  ): Boolean {
+    if (!isEngineLoaded(ENGINE_HDR)) return false
+    return runCatching {
+      nativeEnhanceBitmapLeicaVibrant(bitmap, toneStrength, detailBoost)
     }.getOrDefault(false)
   }
 
@@ -410,6 +452,19 @@ object TucanaNativeSuite {
     sharpenStrength: Float,
     outNv21: ByteArray,
   ): Boolean
+  @JvmStatic private external fun nativeDrizzle108MpToFd(
+    frames: Array<ByteArray>,
+    shiftsQuarterPx: IntArray,
+    frameCount: Int,
+    srcW: Int,
+    srcH: Int,
+    dstW: Int,
+    dstH: Int,
+    sharpenStrength: Float,
+    vibrantStrength: Float,
+    jpegQuality: Int,
+    fd: Int,
+  ): Boolean
   @JvmStatic private external fun nativeBlurBitmapRgba(
     bitmap: Bitmap,
     radius: Int,
@@ -439,6 +494,11 @@ object TucanaNativeSuite {
     width: Int,
     height: Int,
     strength: Float,
+  ): Boolean
+  @JvmStatic private external fun nativeEnhanceBitmapLeicaVibrant(
+    bitmap: Bitmap,
+    toneStrength: Float,
+    detailBoost: Float,
   ): Boolean
   @JvmStatic private external fun nativeAnalyzeLuma(
     yPlane: ByteBuffer,
