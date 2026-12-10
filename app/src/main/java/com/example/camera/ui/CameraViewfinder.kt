@@ -101,6 +101,7 @@ fun CameraViewfinder(
   minZoom: Float,
   maxZoom: Float,
   canPinchZoom: Boolean,
+  isLensSwitching: Boolean,
   onSurfaceAvailable: (SurfaceTexture) -> Unit,
   onSurfaceDestroyed: () -> Unit,
   onStreamStalled: () -> Unit,
@@ -336,6 +337,15 @@ fun CameraViewfinder(
       }
 
       AnimatedVisibility(
+        visible = isLensSwitching,
+        enter = fadeIn(androidx.compose.animation.core.tween(60)),
+        exit = fadeOut(androidx.compose.animation.core.tween(160)),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+      }
+
+      AnimatedVisibility(
         visible = isPinchingZoom,
         enter = fadeIn(),
         exit = fadeOut(),
@@ -350,7 +360,11 @@ fun CameraViewfinder(
             .padding(horizontal = 12.dp, vertical = 5.dp),
         ) {
           Text(
-            text = if (zoomRatio >= 9.95f) "${zoomRatio.roundToInt()}x" else String.format("%.1fx", zoomRatio),
+            text = if (zoomRatio >= 9.95f || (zoomRatio >= 0.95f && abs(zoomRatio - zoomRatio.roundToInt()) < 0.06f)) {
+              "${zoomRatio.roundToInt()}x"
+            } else {
+              String.format(java.util.Locale.US, "%.1fx", zoomRatio)
+            },
             style = MaterialTheme.typography.labelLarge,
             color = LeicaAmber,
           )

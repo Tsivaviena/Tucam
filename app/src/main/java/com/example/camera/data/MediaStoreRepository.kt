@@ -19,10 +19,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import com.example.camera.model.AspectRatioOption
+import com.example.camera.model.CameraMode
 import com.example.camera.model.PortraitBokehConfig
 import com.example.camera.portrait.PortraitSegmentationProcessor
-import com.example.camera.turbo.TurboNativeBridge
+import com.example.camera.turbo.TucanaNativeSuite
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -36,15 +38,17 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 class MediaStoreRepository(private val context: Context) {
+  companion object {
+    private const val TAG = "MediaStoreRepository"
+    private const val TARGET_108MP_W = 12032
+    private const val TARGET_108MP_H = 9024
+  }
+
   private val dateFmt = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
 
   fun createTimestampName(prefix: String = "IMG"): String = "${prefix}_${dateFmt.format(Date())}"
 
-  fun saveYuvAsJpeg(
-    yuvImage: Image,
-    orientationDegrees: Int,
-    baseName: String = createTimestampName("IMG_108MP"),
-  ): Uri? {
+  fun imageToNv21(yuvImage: Image): ByteArray? {
     val width = yuvImage.width
     val height = yuvImage.height
     val planes = yuvImage.planes
@@ -56,7 +60,7 @@ class MediaStoreRepository(private val context: Context) {
     val uBuf = planes[1].buffer.duplicate().apply { rewind() }
     val vBuf = planes[2].buffer.duplicate().apply { rewind() }
 
-    val nativeOk = TurboNativeBridge.yuv420ToNv21(
+    val nativeOk = TucanaNativeSuite.yuv420ToNv21(
       yPlane = yBuf,
       uPlane = uBuf,
       vPlane = vBuf,
@@ -70,14 +74,127 @@ class MediaStoreRepository(private val context: Context) {
       vPixelStride = planes[2].pixelStride,
       outNv21 = nv21,
     )
-
     if (!nativeOk) {
       kotlinYuv420ToNv21(yuvImage, nv21)
     }
+    return nv21
+  }
 
-    val outStream = ByteArrayOutputStream(width * height / 4)
+  fun saveYuvAsJpeg(
+    yuvImage: Image,
+    orientationDegrees: Int,
+    baseName: String = createTimestampName("IMG_108MP"),
+    mode: CameraMode = CameraMode.PHOTO,
+    zoomRatio: Float = 1.0f,
+  ): Uri? {
+    val width = yuvImage.width
+    val height = yuvImage.height
+    val nv21 = imageToNv21(yuvImage) ?: return null
+    return saveNv21AsJpeg(
+      nv21 = nv21,
+      width = width,
+      height = height,
+      orientationDegrees = orientationDegrees,
+      baseName = baseName,
+      mode = mode,
+      zoomRatio = zoomRatio,
+    )
+  }
+
+  fun saveSuperRes108MpBurst(
+    framesNv21: List<ByteArray>,
+    srcWidth: Int,
+    srcHeight: Int,
+    orientationDegrees: Int,
+    baseName: String = createTimestampName("IMG_108MP"),
+  ): Uri? {
+    if (framesNv21.isEmpty()) return null
+
+    val frameCount = framesNv21.size.coerceAtMost(4)
+    val ref = framesNv21[0]
+    val shifts = IntArray(frameCount * 2)
+    val tmpShift = IntArray(2)
+
+    for (i in 1 until frameCount) {
+      val conf = TucanaNativeSuite.estimateGlobalShift(
+        refNv21 = ref,
+        movNv21 = framesNv21[i],
+        width = srcWidth,
+        height = srcHeight,
+        maxShift = 24,
+        outShiftDxDy = tmpShift,
+      )
+      if (conf >= 35) {
+        shifts[i * 2] = tmpShift[0]
+        shifts[i * 2 + 1] = tmpShift[1]
+      }
+    }
+
+    val targetW = TARGET_108MP_W
+    val targetH = TARGET_108MP_H
+    val outSize = targetW * targetH + (targetW * targetH) / 2
+
+    val superResUri = try {
+      val outNv21 = ByteArray(outSize)
+      val nativeOk = TucanaNativeSuite.superRes108MpNv21(
+        frames = framesNv21.take(frameCount).toTypedArray(),
+        shiftsDxDy = shifts,
+        frameCount = frameCount,
+        srcW = srcWidth,
+        srcH = srcHeight,
+        dstW = targetW,
+        dstH = targetH,
+        sharpenStrength = 0.42f,
+        outNv21 = outNv21,
+      )
+      if (nativeOk) {
+        saveNv21AsJpeg(
+          nv21 = outNv21,
+          width = targetW,
+          height = targetH,
+          orientationDegrees = orientationDegrees,
+          baseName = baseName,
+          quality = 94,
+        )
+      } else {
+        null
+      }
+    } catch (oom: OutOfMemoryError) {
+      Log.w(TAG, "OOM during 108MP native super-res, falling back cleanly to native sensor frame: ${oom.message}")
+      null
+    }
+
+    if (superResUri != null) return superResUri
+
+    // Safe fallback if native .so is absent or RAM is exhausted
+    return saveNv21AsJpeg(
+      nv21 = ref,
+      width = srcWidth,
+      height = srcHeight,
+      orientationDegrees = orientationDegrees,
+      baseName = baseName,
+      quality = 96,
+    )
+  }
+
+  fun saveNv21AsJpeg(
+    nv21: ByteArray,
+    width: Int,
+    height: Int,
+    orientationDegrees: Int,
+    baseName: String,
+    mode: CameraMode = CameraMode.PHOTO,
+    zoomRatio: Float = 1.0f,
+    quality: Int = 96,
+  ): Uri? {
+    when {
+      mode == CameraMode.NIGHT -> TucanaNativeSuite.processNightNv21(nv21, width, height, 0.85f)
+      zoomRatio >= 4.5f && width <= 4200 -> TucanaNativeSuite.enhanceTeleNv21(nv21, width, height, zoomRatio)
+    }
+
+    val outStream = ByteArrayOutputStream((width * height / 6).coerceIn(256_000, 32_000_000))
     val compressed = YuvImage(nv21, ImageFormat.NV21, width, height, null)
-      .compressToJpeg(Rect(0, 0, width, height), 96, outStream)
+      .compressToJpeg(Rect(0, 0, width, height), quality, outStream)
     if (!compressed) return null
 
     val jpegBytes = outStream.toByteArray()
@@ -85,7 +202,13 @@ class MediaStoreRepository(private val context: Context) {
     return writeJpegToMediaStore(
       bytes = jpegBytes,
       baseName = baseName,
-      exifSnapshot = ExifSnapshot(orientation = exifOrientation, tags = emptyMap()),
+      exifSnapshot = ExifSnapshot(
+        orientation = exifOrientation,
+        tags = mapOf(
+          ExifInterface.TAG_MAKE to Build.MANUFACTURER.ifBlank { "Xiaomi" },
+          ExifInterface.TAG_MODEL to Build.MODEL.ifBlank { "Mi Note 10" },
+        ),
+      ),
     )
   }
 
@@ -400,7 +523,7 @@ class MediaStoreRepository(private val context: Context) {
         }
       }
 
-      // High-res 1280px blur plane + 4-pass floating-point Gaussian in libtucana_turbo.so = zero pixelation
+      // High-res 1280px blur plane + 4-pass float32 Gaussian in libtucana_bokeh.so = zero pixelation
       val maxDim = max(uprightBitmap.width, uprightBitmap.height)
       val dsFactor = max(2, maxDim / 1280)
       val blurW = (uprightBitmap.width / dsFactor).coerceAtLeast(192)
@@ -413,7 +536,7 @@ class MediaStoreRepository(private val context: Context) {
           else bmp.copy(Bitmap.Config.ARGB_8888, true).also { bmp.recycle() }
         }
 
-      val nativeBlurred = TurboNativeBridge.blurBitmapRgba(workBlur, blurRadiusPx, passes = 4)
+      val nativeBlurred = TucanaNativeSuite.blurBitmapRgba(workBlur, blurRadiusPx, passes = 4)
       if (!nativeBlurred) {
         kotlinBoxBlurInPlace(workBlur, blurRadiusPx)
       }
@@ -427,7 +550,7 @@ class MediaStoreRepository(private val context: Context) {
         uprightBitmap.copy(Bitmap.Config.ARGB_8888, true).also { uprightBitmap.recycle() }
       }
 
-      val nativeComposited = TurboNativeBridge.compositeBokeh(
+      val nativeComposited = TucanaNativeSuite.compositeBokeh(
         sharpBitmap = mutableSharp,
         blurBitmap = fullBlur,
         maskArray = maskFloats,

@@ -65,7 +65,7 @@ object XiaomiVendorTags {
     }
     val key = (keyMap[keyName] as? CaptureRequest.Key<Byte>)
       ?: if (isXiaomiVendorHal()) {
-        runCatching { CaptureRequest.Key(keyName, Byte::class.java) }.getOrNull()
+        runCatching { CaptureRequest.Key(keyName, Byte::class.javaObjectType) }.getOrNull()
       } else {
         null
       }

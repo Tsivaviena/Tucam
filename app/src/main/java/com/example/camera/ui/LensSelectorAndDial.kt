@@ -59,7 +59,9 @@ import com.example.ui.theme.LeicaAmber
 import com.example.ui.theme.OpticalGray
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SubtleBorder
+import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
@@ -162,17 +164,13 @@ fun LensSelectorAndDial(
           label = "lens_pill_scale",
         )
         val labelText = when {
-          isSelected && canUseZoomWheel -> {
-            if (zoomRatio >= 9.95f) "${zoomRatio.roundToInt()}x"
-            else if (kotlin.math.abs(zoomRatio - 1.0f) < 0.05f) "1x"
-            else String.format("%.1fx", zoomRatio)
-          }
+          isSelected && canUseZoomWheel -> formatZoomLabel(zoomRatio)
           else -> lens.shortLabel
         }
 
         Box(
           modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .scale(scale)
             .clip(CircleShape)
             .background(if (isSelected) Color(0xCC1E2026) else Color.Transparent)
@@ -195,6 +193,7 @@ fun LensSelectorAndDial(
           Text(
             text = labelText,
             style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
             color = if (isSelected) LeicaAmber else PureWhite.copy(alpha = 0.88f),
           )
         }
@@ -246,11 +245,7 @@ private fun MiuiContinuousZoomArc(
         color = OpticalGray,
       )
       Text(
-        text = if (effectiveDisplayZoom >= 10f && kotlin.math.abs(effectiveDisplayZoom - effectiveDisplayZoom.roundToInt()) < 0.08f) {
-          "${effectiveDisplayZoom.roundToInt()}x"
-        } else {
-          String.format("%.1fx", effectiveDisplayZoom)
-        },
+        text = formatZoomLabel(effectiveDisplayZoom),
         style = MaterialTheme.typography.titleMedium,
         color = LeicaAmber,
       )
@@ -279,8 +274,8 @@ private fun MiuiContinuousZoomArc(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         presets.forEach { preset ->
-          val active = kotlin.math.abs(effectiveDisplayZoom - preset) < (if (preset >= 10f) 0.9f else 0.22f)
-          val label = if (preset < 1f) String.format("%.1fx", preset) else "${preset.roundToInt()}x"
+          val active = abs(effectiveDisplayZoom - preset) < (if (preset >= 10f) 0.9f else 0.22f)
+          val label = if (preset < 1f) String.format(Locale.US, "%.1fx", preset) else "${preset.roundToInt()}x"
           Box(
             modifier = Modifier
               .clip(RoundedCornerShape(10.dp))
@@ -393,5 +388,13 @@ private fun MiuiContinuousZoomArc(
         )
       }
     }
+  }
+}
+
+private fun formatZoomLabel(zoom: Float): String {
+  return when {
+    zoom >= 9.95f -> "${zoom.roundToInt()}x"
+    zoom >= 0.95f && abs(zoom - zoom.roundToInt()) < 0.06f -> "${zoom.roundToInt()}x"
+    else -> String.format(Locale.US, "%.1fx", zoom)
   }
 }

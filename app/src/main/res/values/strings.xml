@@ -53,10 +53,14 @@
     <string name="perm_grant">Autoriser la caméra</string>
     <string name="perm_settings">Ouvrir les paramètres</string>
 
-    <!-- Settings (Minimal) -->
+    <!-- Settings (MIUI / HyperOS) -->
     <string name="settings_title">Paramètres</string>
+    <string name="settings_subtitle">Mi Note 10 · Tucam</string>
+    <string name="settings_section_appearance">Apparence</string>
     <string name="settings_theme_title">Thème de l\'interface</string>
+    <string name="settings_section_photo">Capture &amp; Format PRO</string>
     <string name="settings_pro_format_title">Sortie d\'images</string>
+    <string name="settings_section_video">Vidéo &amp; Fréquence</string>
     <string name="settings_video_title">Qualité vidéo</string>
 
     <!-- Capture Feedback -->

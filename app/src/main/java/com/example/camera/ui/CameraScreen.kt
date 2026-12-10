@@ -190,6 +190,7 @@ fun CameraScreen(
           minZoom = effectiveMinZoom,
           maxZoom = effectiveMaxZoom,
           canPinchZoom = canZoom,
+          isLensSwitching = uiState.isLensSwitching,
           onSurfaceAvailable = { st -> viewModel.attachSurface(st) },
           onSurfaceDestroyed = { viewModel.detachSurface() },
           onStreamStalled = viewModel::recoverStreamIfStalled,

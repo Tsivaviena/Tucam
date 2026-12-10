@@ -4,12 +4,13 @@ import android.content.Context
 import android.graphics.ImageFormat
 import android.util.Size
 import androidx.test.core.app.ApplicationProvider
+import com.example.camera.engine.CameraCharacteristicsHelper
 import com.example.camera.model.CameraMode
 import com.example.camera.model.CameraUiState
 import com.example.camera.model.ProOutputFormat
 import com.example.camera.model.SensorCapabilities
 import com.example.camera.model.TucanaLens
-import com.example.camera.turbo.TurboNativeBridge
+import com.example.camera.turbo.TucanaNativeSuite
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,14 +57,16 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `turbo native bridge initializes and yuv fallback executes safely without external so`() {
+  fun `tucana native suite initializes and falls back safely without external so`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    val loaded = TurboNativeBridge.ensureInitialized(context)
+    val loaded = TucanaNativeSuite.ensureInitialized(context)
     assertFalse(loaded)
+    assertEquals(0, TucanaNativeSuite.loadedCount)
+    assertEquals(10, TucanaNativeSuite.totalCount)
 
     val dummy = ByteBuffer.allocateDirect(16)
     val out = ByteArray(24)
-    val yuvOk = TurboNativeBridge.yuv420ToNv21(
+    val yuvOk = TucanaNativeSuite.yuv420ToNv21(
       yPlane = dummy,
       uPlane = dummy,
       vPlane = dummy,
@@ -81,44 +84,56 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `108mp 4-tier cascade falls back JPEG 108MP to YUV 108MP to 27MP to 12MP`() {
+  fun `108mp 4-tier cascade uses 27MP YUV SuperRes burst when HAL blocks 12032x9024`() {
     val stdJpeg = listOf(Size(4032, 3024), Size(4000, 3000))
     val hiJpeg = listOf(Size(6016, 4512))
-    val stdYuv = listOf(Size(4032, 3024))
+    val stdYuv = listOf(Size(6016, 4512), Size(4032, 3024))
     val hiYuv = listOf(Size(12032, 9024))
-    val helper = com.example.camera.engine.CameraCharacteristicsHelper
 
-    val tier0 = helper.select108MpPlanFromPools(stdJpeg, hiJpeg, stdYuv, hiYuv, hasQcfa108 = true, tier = 0)
-    val tier1 = helper.select108MpPlanFromPools(stdJpeg, hiJpeg, stdYuv, hiYuv, hasQcfa108 = true, tier = 1)
-    val tier2 = helper.select108MpPlanFromPools(stdJpeg, hiJpeg, stdYuv, hiYuv, hasQcfa108 = true, tier = 2)
-    val tier3 = helper.select108MpPlanFromPools(stdJpeg, hiJpeg, stdYuv, hiYuv, hasQcfa108 = true, tier = 3)
+    val tier0 = CameraCharacteristicsHelper.select108MpPlanFromPools(
+      stdJpeg, hiJpeg, stdYuv, hiYuv, hasQcfa108 = true, tier = 0,
+    )
+    val tier1 = CameraCharacteristicsHelper.select108MpPlanFromPools(
+      stdJpeg, hiJpeg, stdYuv, hiYuv, hasQcfa108 = true, tier = 1,
+    )
+    val tier2 = CameraCharacteristicsHelper.select108MpPlanFromPools(
+      stdJpeg, hiJpeg, stdYuv, hiYuv, hasQcfa108 = true, tier = 2,
+    )
+    val tier3 = CameraCharacteristicsHelper.select108MpPlanFromPools(
+      stdJpeg, hiJpeg, stdYuv, hiYuv, hasQcfa108 = true, tier = 3,
+    )
 
     assertEquals(12032, tier0.size.width)
     assertEquals(9024, tier0.size.height)
     assertEquals(ImageFormat.JPEG, tier0.imageFormat)
     assertTrue(tier0.useQcfaSession)
+    assertFalse(tier0.useSuperResBurst)
 
     assertEquals(12032, tier1.size.width)
     assertEquals(9024, tier1.size.height)
     assertEquals(ImageFormat.YUV_420_888, tier1.imageFormat)
     assertTrue(tier1.useQcfaSession)
+    assertFalse(tier1.useSuperResBurst)
 
     assertEquals(6016, tier2.size.width)
     assertEquals(4512, tier2.size.height)
-    assertEquals(ImageFormat.JPEG, tier2.imageFormat)
+    assertEquals(ImageFormat.YUV_420_888, tier2.imageFormat)
     assertFalse(tier2.useQcfaSession)
+    assertTrue(tier2.useSuperResBurst)
+    assertEquals("108 MP · SR C++ (12032×9024)", CameraCharacteristicsHelper.format108MpPlanLabel(tier2))
 
     assertEquals(4032, tier3.size.width)
     assertEquals(3024, tier3.size.height)
     assertEquals(ImageFormat.JPEG, tier3.imageFormat)
     assertFalse(tier3.useQcfaSession)
+    assertFalse(tier3.useSuperResBurst)
   }
 
   @Test
   fun `computeCropRegion scales active array proportionally for 2x and 5x zoom`() {
     val active = android.graphics.Rect(0, 0, 6016, 4512)
-    val crop2x = com.example.camera.engine.CameraCharacteristicsHelper.computeCropRegion(active, 2.0f)
-    val crop5x = com.example.camera.engine.CameraCharacteristicsHelper.computeCropRegion(active, 5.0f)
+    val crop2x = CameraCharacteristicsHelper.computeCropRegion(active, 2.0f)
+    val crop5x = CameraCharacteristicsHelper.computeCropRegion(active, 5.0f)
     assertEquals(3008, crop2x.width())
     assertEquals(2256, crop2x.height())
     assertEquals(1202, crop5x.width())
@@ -126,36 +141,27 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `computeUiZoomBounds unlocks 50x across continuous SAT, Bokeh, UW and Tele`() {
-    val helper = com.example.camera.engine.CameraCharacteristicsHelper
+  fun `computeUiZoomBounds unlocks bidirectional 0_6x to 50x across physical rear lenses`() {
     val baseCaps = SensorCapabilities(
       zoomRange = 1.0f..10.0f,
-      availableIds = listOf("0", "1", "2", "3", "4", "5", "6", "10"),
+      availableIds = listOf("0", "1", "2", "3", "4", "5", "6"),
     )
 
-    val satBounds = helper.computeUiZoomBounds("10", baseCaps.copy(activeCameraId = "10", zoomRange = 0.6f..50f))
-    assertEquals(0.6f, satBounds.start, 0.001f)
-    assertEquals(50.0f, satBounds.endInclusive, 0.001f)
-
-    val bokehBounds = helper.computeUiZoomBounds("6", baseCaps.copy(activeCameraId = "6", zoomRange = 1.0f..50f))
-    assertEquals(0.6f, bokehBounds.start, 0.001f)
-    assertEquals(50.0f, bokehBounds.endInclusive, 0.001f)
-
-    val tele5xBounds = helper.computeUiZoomBounds("5", baseCaps.copy(activeCameraId = "5", zoomRange = 1.0f..10f))
-    assertEquals(5.0f, tele5xBounds.start, 0.001f)
+    val tele5xBounds = CameraCharacteristicsHelper.computeUiZoomBounds("5", baseCaps.copy(activeCameraId = "5"))
+    assertEquals(0.6f, tele5xBounds.start, 0.001f)
     assertEquals(50.0f, tele5xBounds.endInclusive, 0.001f)
 
-    val tele2xBounds = helper.computeUiZoomBounds("2", baseCaps.copy(activeCameraId = "2", zoomRange = 1.0f..10f))
-    assertEquals(2.0f, tele2xBounds.start, 0.001f)
-    assertEquals(20.0f, tele2xBounds.endInclusive, 0.001f)
+    val tele2xBounds = CameraCharacteristicsHelper.computeUiZoomBounds("2", baseCaps.copy(activeCameraId = "2"))
+    assertEquals(0.6f, tele2xBounds.start, 0.001f)
+    assertEquals(50.0f, tele2xBounds.endInclusive, 0.001f)
 
-    val mainBounds = helper.computeUiZoomBounds("0", baseCaps.copy(activeCameraId = "0", zoomRange = 1.0f..10f))
+    val mainBounds = CameraCharacteristicsHelper.computeUiZoomBounds("0", baseCaps.copy(activeCameraId = "0"))
     assertEquals(0.6f, mainBounds.start, 0.001f)
     assertEquals(50.0f, mainBounds.endInclusive, 0.001f)
   }
 
   @Test
-  fun `resolveTargetCameraId routes cleanly to SAT, 108MP, Macro, Portrait and physical lenses`() {
+  fun `resolveTargetCameraId routes directly to physical sensors without ID 10 SAT`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val cm = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
     val shadowCm = org.robolectric.Shadows.shadowOf(cm)
@@ -170,19 +176,17 @@ class ExampleRobolectricTest {
       shadowCm.addCamera(id, chars)
     }
 
-    val helper = com.example.camera.engine.CameraCharacteristicsHelper
-    helper.clearBlockedCache()
+    CameraCharacteristicsHelper.clearBlockedCache()
 
-    assertEquals("3", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.ULTRA_WIDE))
-    assertEquals("0", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.MAIN))
-    assertEquals("2", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_2X))
-    assertEquals("5", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
-    assertEquals("4", helper.resolveTargetCameraId(cm, CameraMode.MACRO, TucanaLens.MAIN))
-    assertEquals("0", helper.resolveTargetCameraId(cm, CameraMode.MP_108, TucanaLens.MAIN, useLogicalSat = true))
-    assertEquals("1", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.SELFIE))
-    assertEquals("10", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.MAIN, useLogicalSat = true))
-    assertEquals("0", helper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.MAIN, useLogicalSat = true, enable108Mp = true))
-    assertEquals("6", helper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.MAIN))
-    assertEquals("1", helper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.SELFIE))
+    assertEquals("3", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.ULTRA_WIDE))
+    assertEquals("0", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.MAIN))
+    assertEquals("2", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_2X))
+    assertEquals("5", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
+    assertEquals("5", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.VIDEO, TucanaLens.TELE_5X))
+    assertEquals("4", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.MACRO, TucanaLens.MAIN))
+    assertEquals("0", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.MP_108, TucanaLens.MAIN))
+    assertEquals("1", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.SELFIE))
+    assertEquals("6", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.MAIN))
+    assertEquals("1", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.SELFIE))
   }
 }

@@ -23,6 +23,7 @@ data class HighRes108Plan(
   val size: Size,
   val imageFormat: Int,
   val useQcfaSession: Boolean,
+  val useSuperResBurst: Boolean,
   val tier: Int,
 )
 
@@ -45,7 +46,7 @@ object CameraCharacteristicsHelper {
 
   fun discoverReachableIds(cameraManager: CameraManager): List<String> {
     val listed = runCatching { cameraManager.cameraIdList.toList() }.getOrElse { emptyList() }
-    val extras = listOf("2", "3", "4", "5", "6", "10").filter { id ->
+    val extras = listOf("2", "3", "4", "5", "6").filter { id ->
       id !in listed && !isCameraBlocked(id) && probedIdsCache.getOrPut(id) {
         runCatching { cameraManager.getCameraCharacteristics(id) }.isSuccess
       }
@@ -56,19 +57,22 @@ object CameraCharacteristicsHelper {
   }
 
   /**
-   * Calibrated directly against tucana HAL dumpsys:
-   * - ID 10 (SAT) handles continuous 1.0x..50.0x zoom smoothly in PHOTO and VIDEO without sensor reopens.
-   * - ID 3 (IMX350) handles ultra-wide 0.6x..0.99x.
-   * - ID 4 (OV02A10) handles Macro.
-   * - ID 0 (S5KHMX) handles 108 MP QCFA, NIGHT, PRO 1x, and safe fallback.
-   * - ID 6 (Bokeh role 60) handles rear Portrait when available, else physical lens.
-   * - ID 1 (S5KGD1) handles 32 MP Selfie.
+   * Direct physical sensor routing calibrated against tucana HAL dumpsys:
+   * - ID 3 (IMX350): 0.6x ultra-wide
+   * - ID 0 (S5KHMX): 1x main, 108 MP, NIGHT, PRO 1x, safe fallback
+   * - ID 2 (S5K2L7): 2x tele
+   * - ID 5 (OV08A10): 5x..50x periscope tele with OIS
+   * - ID 4 (OV02A10): Macro
+   * - ID 6 (Bokeh role 60): Rear Portrait (fallback to physical lens if blocked)
+   * - ID 1 (S5KGD1): 32 MP Selfie
+   *
+   * Note: Logical SAT (ID 10) is intentionally bypassed because custom Android 16 HALs
+   * freeze or refuse 5x switches on ID 10.
    */
   fun resolveTargetCameraId(
     cameraManager: CameraManager,
     mode: CameraMode,
     lens: TucanaLens,
-    useLogicalSat: Boolean = false,
     enable108Mp: Boolean = false,
   ): String? {
     val available = discoverReachableIds(cameraManager)
@@ -102,46 +106,33 @@ object CameraCharacteristicsHelper {
       return findMainBackFallback(cameraManager, available)
     }
 
-    if (useLogicalSat && (mode == CameraMode.PHOTO || mode == CameraMode.VIDEO) && "10" in available) {
-      return "10"
-    }
-
     if (lens.physicalId in available) return lens.physicalId
-    if ((mode == CameraMode.PHOTO || mode == CameraMode.VIDEO) && "10" in available) return "10"
     return findMainBackFallback(cameraManager, available)
   }
 
+  /**
+   * Exposes the unified bidirectional rear zoom range across physical sensors (0.6x..50x)
+   * so users can zoom continuously up AND down through 0.6x <-> 1x <-> 2x <-> 5x <-> 50x.
+   */
   fun computeUiZoomBounds(
     activeCameraId: String,
     capabilities: SensorCapabilities,
   ): ClosedFloatingPointRange<Float> {
-    val hasUltraWide = "3" in capabilities.availableIds
-    return when (activeCameraId) {
-      "10", "6" -> {
-        val minZ = if (hasUltraWide) 0.6f else capabilities.zoomRange.start.coerceAtLeast(1.0f)
-        val maxZ = capabilities.zoomRange.endInclusive.coerceAtLeast(50f)
-        minZ..maxZ
-      }
-      "5" -> {
-        val maxZ = (capabilities.zoomRange.endInclusive * 5.0f).coerceAtLeast(50f)
-        5.0f..maxZ
-      }
-      "2" -> {
-        val maxZ = (capabilities.zoomRange.endInclusive * 2.0f).coerceAtLeast(20f)
-        2.0f..maxZ
-      }
-      "3" -> {
-        val hasSatOrTele = "10" in capabilities.availableIds || "5" in capabilities.availableIds
-        val maxZ = if (hasSatOrTele) 50.0f else (capabilities.zoomRange.endInclusive * 0.6f).coerceAtLeast(6.0f)
-        0.6f..maxZ
-      }
-      else -> {
-        val hasSatOrTele = "10" in capabilities.availableIds || "5" in capabilities.availableIds
-        val minZ = if (hasUltraWide && activeCameraId == "0") 0.6f else 1.0f
-        val maxZ = if (activeCameraId == "0" && hasSatOrTele) 50f else capabilities.zoomRange.endInclusive.coerceAtLeast(10f)
-        minZ..maxZ
-      }
+    if (activeCameraId == "1" || activeCameraId == "4") {
+      return 1.0f..1.0f
     }
+    val ids = capabilities.availableIds
+    val hasUltraWide = "3" in ids && !isCameraBlocked("3")
+    val hasTele5x = "5" in ids && !isCameraBlocked("5")
+    val hasTele2x = "2" in ids && !isCameraBlocked("2")
+
+    val minZ = if (hasUltraWide) 0.6f else 1.0f
+    val maxZ = when {
+      hasTele5x -> 50.0f
+      hasTele2x -> 20.0f
+      else -> capabilities.zoomRange.endInclusive.coerceAtLeast(10.0f)
+    }
+    return minZ..maxZ
   }
 
   private fun findMainBackFallback(cameraManager: CameraManager, available: List<String>): String {
@@ -230,6 +221,13 @@ object CameraCharacteristicsHelper {
     )
   }
 
+  /**
+   * 4-tier 108 MP resolution cascade:
+   * - Tier 0: Direct HAL 12032x9024 JPEG (QCFA SessionConfiguration)
+   * - Tier 1: Direct HAL 12032x9024 YUV_420_888 (QCFA SessionConfiguration)
+   * - Tier 2: Hybrid Multi-Frame 27 MP (6016x4512) YUV_420_888 burst -> C++ Super-Res 12032x9024!
+   * - Tier 3: Standard 12 MP (4032x3024) JPEG safe fallback
+   */
   fun select108MpPlanFromPools(
     stdJpeg: List<Size>,
     hiJpeg: List<Size>,
@@ -245,26 +243,51 @@ object CameraCharacteristicsHelper {
 
     if (tier <= 0) {
       if (qcfaJpeg != null) {
-        return HighRes108Plan(qcfaJpeg, ImageFormat.JPEG, useQcfaSession = true, tier = 0)
+        return HighRes108Plan(qcfaJpeg, ImageFormat.JPEG, useQcfaSession = true, useSuperResBurst = false, tier = 0)
       }
       if (hasQcfa108) {
-        return HighRes108Plan(Size(12032, 9024), ImageFormat.JPEG, useQcfaSession = true, tier = 0)
+        return HighRes108Plan(Size(12032, 9024), ImageFormat.JPEG, useQcfaSession = true, useSuperResBurst = false, tier = 0)
       }
     }
 
     if (tier <= 1) {
       if (qcfaYuv != null || hasQcfa108) {
-        return HighRes108Plan(qcfaYuv ?: Size(12032, 9024), ImageFormat.YUV_420_888, useQcfaSession = true, tier = 1)
+        return HighRes108Plan(
+          size = qcfaYuv ?: Size(12032, 9024),
+          imageFormat = ImageFormat.YUV_420_888,
+          useQcfaSession = true,
+          useSuperResBurst = false,
+          tier = 1,
+        )
       }
     }
 
     if (tier <= 2) {
-      val nonQcfaPool = allJpeg.filterNot { it.width >= 12000 }
-      val fourThreeHi = nonQcfaPool.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
-      val bestHi = fourThreeHi.maxByOrNull { it.width.toLong() * it.height.toLong() }
-        ?: nonQcfaPool.maxByOrNull { it.width.toLong() * it.height.toLong() }
-      if (bestHi != null) {
-        return HighRes108Plan(bestHi, ImageFormat.JPEG, useQcfaSession = false, tier = 2)
+      val nonQcfaYuv = allYuv.filterNot { it.width >= 12000 }
+      val fourThreeYuv = nonQcfaYuv.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
+      val bestYuv = fourThreeYuv.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        ?: nonQcfaYuv.maxByOrNull { it.width.toLong() * it.height.toLong() }
+      if (bestYuv != null && bestYuv.width >= 4000) {
+        return HighRes108Plan(
+          size = bestYuv,
+          imageFormat = ImageFormat.YUV_420_888,
+          useQcfaSession = false,
+          useSuperResBurst = true,
+          tier = 2,
+        )
+      }
+      val nonQcfaJpeg = allJpeg.filterNot { it.width >= 12000 }
+      val fourThreeJpeg = nonQcfaJpeg.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
+      val bestJpeg = fourThreeJpeg.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        ?: nonQcfaJpeg.maxByOrNull { it.width.toLong() * it.height.toLong() }
+      if (bestJpeg != null) {
+        return HighRes108Plan(
+          size = bestJpeg,
+          imageFormat = ImageFormat.JPEG,
+          useQcfaSession = false,
+          useSuperResBurst = false,
+          tier = 2,
+        )
       }
     }
 
@@ -272,7 +295,21 @@ object CameraCharacteristicsHelper {
     val fallback = stdFourThree.maxByOrNull { it.width.toLong() * it.height.toLong() }
       ?: stdJpeg.maxByOrNull { it.width.toLong() * it.height.toLong() }
       ?: Size(4032, 3024)
-    return HighRes108Plan(fallback, ImageFormat.JPEG, useQcfaSession = false, tier = 3)
+    return HighRes108Plan(
+      size = fallback,
+      imageFormat = ImageFormat.JPEG,
+      useQcfaSession = false,
+      useSuperResBurst = false,
+      tier = 3,
+    )
+  }
+
+  fun format108MpPlanLabel(plan: HighRes108Plan): String {
+    return when {
+      plan.size.width >= 12000 -> "108 MP · HAL (12032×9024)"
+      plan.useSuperResBurst -> "108 MP · SR C++ (12032×9024)"
+      else -> formatResolutionLabel(plan.size)
+    }
   }
 
   fun readCapabilities(
@@ -312,9 +349,9 @@ object CameraCharacteristicsHelper {
     val allSizes = (hiSizes + stdSizes)
     val supports108Mp = hasQcfa108Mp(characteristics) ||
       allSizes.any { it.width >= 6000 && it.height >= 4500 } ||
-      (activeCameraId == "0" || activeCameraId == "10")
+      activeCameraId == "0"
     val previewSize = choosePreviewSize(characteristics, aspectRatio)
-    val auxVisible = availableIds.any { it in listOf("2", "3", "4", "5", "6", "10") }
+    val auxVisible = availableIds.any { it in listOf("2", "3", "4", "5", "6") }
     val isTucana = Build.DEVICE.equals("tucana", ignoreCase = true) || auxVisible
 
     return SensorCapabilities(
@@ -388,7 +425,7 @@ object CameraCharacteristicsHelper {
         combined.firstOrNull { it.width >= 12000 && it.height >= 9000 }?.let { return it }
         if (hasQcfa108) return Size(12032, 9024)
       }
-      if (highResTier <= 1) {
+      if (highResTier <= 2) {
         val nonQcfaPool = combined.filterNot { it.width >= 12000 }
         val fourThreeHi = nonQcfaPool.filter { abs(it.width.toFloat() / it.height.toFloat() - 4f / 3f) < 0.15f }
         (fourThreeHi.maxByOrNull { it.width.toLong() * it.height.toLong() }
@@ -452,6 +489,16 @@ object CameraCharacteristicsHelper {
       }
       false
     }.getOrDefault(false)
+  }
+
+  fun chooseSafePreviewFpsRange(characteristics: CameraCharacteristics): Range<Int>? {
+    val ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+      ?.toList().orEmpty()
+    if (ranges.isEmpty()) return null
+    return ranges.firstOrNull { it.lower <= 15 && it.upper == 30 }
+      ?: ranges.firstOrNull { it.lower == 30 && it.upper == 30 }
+      ?: ranges.filter { it.upper >= 24 }.maxByOrNull { it.upper }
+      ?: ranges.maxByOrNull { it.upper }
   }
 
   fun chooseVideoConfig(

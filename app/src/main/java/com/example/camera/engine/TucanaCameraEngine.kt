@@ -52,6 +52,7 @@ class TucanaCameraEngine(
   private val onCapabilitiesUpdated: (SensorCapabilities) -> Unit,
   private val onMediaSaved: (Uri, Boolean) -> Unit,
   private val onStatusMessage: (String?) -> Unit,
+  private val onLensSwitching: (Boolean) -> Unit,
   private val onPortraitMaskUpdated: (LivePortraitMask?) -> Unit,
   private val onFaceSubjectUpdated: (Pair<Float, Float>?, Pair<Float, Float>?) -> Unit,
   private val onError: (String?) -> Unit,
@@ -59,8 +60,10 @@ class TucanaCameraEngine(
   companion object {
     private const val TAG = "TucanaCameraEngine"
     private const val CLOSE_WATCHDOG_MS = 3500L
+    private const val BURST_TIMEOUT_MS = 2200L
     private const val MAX_RECOVERY_ATTEMPTS = 4
     private const val OPMODE_QCFA = 0x8009
+    private const val SUPER_RES_BURST_FRAMES = 3
     private val IDENTITY_COLOR_MATRIX = ColorSpaceTransform(
       arrayOf(
         Rational(1, 1), Rational(0, 1), Rational(0, 1),
@@ -103,12 +106,20 @@ class TucanaCameraEngine(
   private var stillReader: ImageReader? = null
   private var stillFormat: Int = ImageFormat.JPEG
   private var stillWidth: Int = 4000
+  private var stillHeight: Int = 3000
+  private var isSuperResBurstSession: Boolean = false
   private var rawReader: ImageReader? = null
   private var portraitAnalysisReader: ImageReader? = null
   private var mediaRecorder: MediaRecorder? = null
   private var pendingVideoUri: Uri? = null
   private var pendingVideoFile: File? = null
   private var pendingVideoPfd: ParcelFileDescriptor? = null
+
+  private val burstFrames = mutableListOf<ByteArray>()
+  private var burstInProgress: Boolean = false
+  private var burstOrientationDeg: Int = 0
+  private var burstBaseName: String = "IMG_108MP"
+  private var burstTimeoutRunnable: Runnable? = null
 
   private var currentMode: CameraMode = CameraMode.PHOTO
   private var currentLens: TucanaLens = TucanaLens.MAIN
@@ -176,6 +187,7 @@ class TucanaCameraEngine(
       sessionGeneration.incrementAndGet()
       pendingOpenCameraId = null
       cancelTimersLocked()
+      onLensSwitching(false)
       closeSessionAndDeviceLocked(waitForOnClosed = true)
     }
   }
@@ -214,7 +226,6 @@ class TucanaCameraEngine(
     lens: TucanaLens,
     zoomRatio: Float,
     isZoomDragging: Boolean,
-    preferLogicalSat: Boolean,
     flashMode: FlashMode,
     hdrMode: HdrMode,
     aspectRatio: AspectRatioOption,
@@ -230,18 +241,10 @@ class TucanaCameraEngine(
       if (isClosing.get()) return@post
 
       val effective108Mp = mode == CameraMode.MP_108 || enable108Mp
-      val useSat = preferLogicalSat &&
-        (mode == CameraMode.PHOTO || mode == CameraMode.VIDEO) &&
-        !effective108Mp &&
-        lens != TucanaLens.ULTRA_WIDE &&
-        lens != TucanaLens.MACRO &&
-        lens != TucanaLens.SELFIE
-
       val resolvedId = CameraCharacteristicsHelper.resolveTargetCameraId(
         cameraManager = cameraManager,
         mode = mode,
         lens = lens,
-        useLogicalSat = useSat,
         enable108Mp = effective108Mp,
       )
       val activeOrPendingId = pendingOpenCameraId ?: currentCameraId
@@ -293,6 +296,9 @@ class TucanaCameraEngine(
       if (previewSurfaceTexture == null || isAppPaused) return@post
 
       if (cameraIdChanged || (cameraDevice == null && closingCameraDevice == null && pendingOpenCameraId == null)) {
+        if (cameraIdChanged && activeOrPendingId != null) {
+          onLensSwitching(true)
+        }
         reopenCameraLocked(resolvedId)
       } else if (pendingOpenCameraId != null || closingCameraDevice != null) {
         // Transition in progress; onClosed/onOpened will apply latest state cleanly.
@@ -357,10 +363,14 @@ class TucanaCameraEngine(
         return@post
       }
 
+      if (isSuperResBurstSession) {
+        startSuperResBurstCaptureLocked(device, session, chars, targetStillSurface)
+        return@post
+      }
+
       onStatusMessage(
         when {
-          is108Mp && stillWidth >= 12000 -> "Capture 108 MP…"
-          is108Mp && stillWidth >= 6000 -> "Capture 27 MP HD…"
+          is108Mp && stillWidth >= 12000 -> "Capture 108 MP HAL…"
           is108Mp -> "Capture haute résolution…"
           currentMode == CameraMode.NIGHT -> "Traitement SuperNight…"
           currentMode == CameraMode.PORTRAIT -> "Traitement Portrait Bokeh…"
@@ -376,7 +386,6 @@ class TucanaCameraEngine(
       pendingRawImage = null
       val prefix = when {
         is108Mp && stillWidth >= 12000 -> "IMG_108MP"
-        is108Mp && stillWidth >= 6000 -> "IMG_27MP"
         else -> "IMG"
       }
       pendingRawName = mediaRepo.createTimestampName(prefix)
@@ -407,23 +416,7 @@ class TucanaCameraEngine(
           XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.MFNR_ENABLED, mfnr)
         }
 
-        when (currentFlash) {
-          FlashMode.ON -> {
-            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
-            builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
-          }
-          FlashMode.AUTO -> {
-            if (currentMode != CameraMode.PRO || !currentProParams.isAnyManual) {
-              builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
-            }
-          }
-          FlashMode.TORCH -> {
-            builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
-          }
-          FlashMode.OFF -> {
-            builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
-          }
-        }
+        applyCaptureFlashMode(builder)
 
         session.capture(
           builder.build(),
@@ -445,6 +438,123 @@ class TucanaCameraEngine(
         Log.e(TAG, "Capture failed", err)
         onStatusMessage(null)
         onError("Échec de capture : ${err.localizedMessage ?: "erreur HAL"}")
+      }
+    }
+  }
+
+  private fun startSuperResBurstCaptureLocked(
+    device: CameraDevice,
+    session: CameraCaptureSession,
+    chars: CameraCharacteristics,
+    targetStillSurface: Surface,
+  ) {
+    cancelBurstTimerLocked()
+    burstFrames.clear()
+    burstInProgress = true
+    val sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+    burstOrientationDeg = computeJpegRotation(sensorOrientation, chars)
+    burstBaseName = mediaRepo.createTimestampName("IMG_108MP")
+
+    onStatusMessage("Capture 108 MP (rafale ${SUPER_RES_BURST_FRAMES}×27 MP)…")
+
+    val timeout = Runnable {
+      if (!burstInProgress) return@Runnable
+      flushSuperResBurstLocked()
+    }
+    burstTimeoutRunnable = timeout
+    cameraHandler.postDelayed(timeout, BURST_TIMEOUT_MS)
+
+    runCatching {
+      val requests = (0 until SUPER_RES_BURST_FRAMES).map {
+        device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+          addTarget(targetStillSurface)
+          previewSurface?.takeIf { it.isValid }?.let { addTarget(it) }
+          applyCommonParams(this, chars, isStillCapture = true)
+          XiaomiVendorTags.setByte(this, chars, XiaomiVendorTags.QUADCFA_ENABLED, 0)
+          XiaomiVendorTags.setByte(this, chars, XiaomiVendorTags.REMOSAIC_ENABLED, 0)
+          XiaomiVendorTags.setByte(this, chars, XiaomiVendorTags.MFNR_ENABLED, 0)
+          applyCaptureFlashMode(this)
+        }.build()
+      }
+      session.captureBurst(requests, null, cameraHandler)
+    }.onFailure { err ->
+      Log.w(TAG, "Burst capture failed (${err.message}); falling back to single Super-Res shot")
+      runCatching {
+        val single = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+          addTarget(targetStillSurface)
+          previewSurface?.takeIf { it.isValid }?.let { addTarget(it) }
+          applyCommonParams(this, chars, isStillCapture = true)
+          applyCaptureFlashMode(this)
+        }.build()
+        session.capture(single, null, cameraHandler)
+      }.onFailure {
+        cancelBurstTimerLocked()
+        burstInProgress = false
+        burstFrames.clear()
+        onStatusMessage(null)
+        onError("Échec rafale 108 MP : ${it.localizedMessage ?: "erreur HAL"}")
+      }
+    }
+  }
+
+  private fun flushSuperResBurstLocked() {
+    if (!burstInProgress) return
+    cancelBurstTimerLocked()
+    burstInProgress = false
+
+    val framesSnapshot = burstFrames.toList()
+    burstFrames.clear()
+    if (framesSnapshot.isEmpty()) {
+      onStatusMessage(null)
+      onError("Aucune image reçue pour le 108 MP")
+      return
+    }
+
+    val srcW = stillWidth
+    val srcH = stillHeight
+    val orient = burstOrientationDeg
+    val baseName = burstBaseName
+    onStatusMessage("Reconstruction C++ 108 MP (12032×9024)…")
+
+    ioExecutor.execute {
+      runCatching {
+        val uri = mediaRepo.saveSuperRes108MpBurst(
+          framesNv21 = framesSnapshot,
+          srcWidth = srcW,
+          srcHeight = srcH,
+          orientationDegrees = orient,
+          baseName = baseName,
+        )
+        onStatusMessage(null)
+        if (uri != null) {
+          onMediaSaved(uri, false)
+        } else {
+          onError("Impossible d'enregistrer l'image 108 MP")
+        }
+      }.onFailure { err ->
+        Log.w(TAG, "108MP Super-Res save failed: ${err.message}")
+        onStatusMessage(null)
+        onError("Erreur reconstruction 108 MP")
+      }
+    }
+  }
+
+  private fun applyCaptureFlashMode(builder: CaptureRequest.Builder) {
+    when (currentFlash) {
+      FlashMode.ON -> {
+        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
+      }
+      FlashMode.AUTO -> {
+        if (currentMode != CameraMode.PRO || !currentProParams.isAnyManual) {
+          builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
+        }
+      }
+      FlashMode.TORCH -> {
+        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+      }
+      FlashMode.OFF -> {
+        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
       }
     }
   }
@@ -627,22 +737,15 @@ class TucanaCameraEngine(
 
   private fun reopenCameraLocked(overrideCameraId: String? = null) {
     if (isClosing.get() || isAppPaused) return
-    val useSat = (currentMode == CameraMode.PHOTO || currentMode == CameraMode.VIDEO) &&
-      !is108Mp &&
-      currentLens != TucanaLens.ULTRA_WIDE &&
-      currentLens != TucanaLens.MACRO &&
-      currentLens != TucanaLens.SELFIE &&
-      currentZoomRatio >= 0.98f
-
     val targetId = overrideCameraId
       ?: CameraCharacteristicsHelper.resolveTargetCameraId(
         cameraManager = cameraManager,
         mode = currentMode,
         lens = currentLens,
-        useLogicalSat = useSat,
         enable108Mp = is108Mp,
       )
       ?: run {
+        onLensSwitching(false)
         onError("Aucune caméra détectée sur cet appareil.")
         return
       }
@@ -677,6 +780,7 @@ class TucanaCameraEngine(
       if (targetId != "0") {
         reopenCameraLocked("0")
       } else {
+        onLensSwitching(false)
         onError("Impossible de lire les caractéristiques du capteur $targetId")
       }
       return
@@ -719,6 +823,7 @@ class TucanaCameraEngine(
             if (cameraDevice === camera) cameraDevice = null
             closingCameraDevice = camera
             runCatching { camera.close() }
+            onLensSwitching(false)
             if (!isClosing.get() && !isAppPaused && previewSurfaceTexture != null &&
               openGen == openGeneration.get() && mainRecoveryAttempts < MAX_RECOVERY_ATTEMPTS
             ) {
@@ -741,16 +846,18 @@ class TucanaCameraEngine(
             if (targetId != "0" && targetId != "1" && !isTransientResourceError) {
               CameraCharacteristicsHelper.markCameraBlocked(targetId)
               onStatusMessage("Capteur $targetId indisponible → Principal (ID 0)")
-              scheduleDelayedRecoveryLocked("0", 450L)
+              scheduleDelayedRecoveryLocked("0", 400L)
             } else if (mainRecoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
               mainRecoveryAttempts += 1
               val delayMs = (350L * mainRecoveryAttempts).coerceAtMost(1500L)
               Log.w(TAG, "Recovering camera $targetId from error=$error (attempt $mainRecoveryAttempts)")
               scheduleDelayedRecoveryLocked(targetId, delayMs)
             } else if (targetId != "0" && targetId != "1") {
+              onLensSwitching(false)
               onStatusMessage("Repli vers capteur principal (ID 0)")
-              scheduleDelayedRecoveryLocked("0", 450L)
+              scheduleDelayedRecoveryLocked("0", 400L)
             } else {
+              onLensSwitching(false)
               onError("Erreur Camera2 ($error) sur le capteur $targetId")
             }
           }
@@ -763,6 +870,7 @@ class TucanaCameraEngine(
         onStatusMessage("Capteur $targetId refusé → Principal (ID 0)")
         reopenCameraLocked("0")
       } else {
+        onLensSwitching(false)
         onError("Impossible d'ouvrir la caméra $targetId : ${err.localizedMessage ?: "Permission refusée"}")
       }
     }
@@ -798,8 +906,14 @@ class TucanaCameraEngine(
     closeWatchdogRunnable = null
   }
 
+  private fun cancelBurstTimerLocked() {
+    burstTimeoutRunnable?.let { cameraHandler.removeCallbacks(it) }
+    burstTimeoutRunnable = null
+  }
+
   private fun cancelTimersLocked() {
     cancelCloseWatchdogLocked()
+    cancelBurstTimerLocked()
     recoveryRunnable?.let { cameraHandler.removeCallbacks(it) }
     recoveryRunnable = null
   }
@@ -847,15 +961,21 @@ class TucanaCameraEngine(
       val sz = CameraCharacteristicsHelper.chooseJpegSize(
         chars, AspectRatioOption.RATIO_4_3, is108Mp = false, highResTier = 0
       )
-      HighRes108Plan(sz, ImageFormat.JPEG, useQcfaSession = false, tier = 0)
+      HighRes108Plan(sz, ImageFormat.JPEG, useQcfaSession = false, useSuperResBurst = false, tier = 0)
     }
 
     val captureSize = highResPlan.size
     val captureFormat = highResPlan.imageFormat
     stillFormat = captureFormat
     stillWidth = captureSize.width
+    stillHeight = captureSize.height
+    isSuperResBurstSession = is108Mp && highResPlan.useSuperResBurst
 
-    val resLabel = CameraCharacteristicsHelper.formatResolutionLabel(captureSize)
+    val resLabel = if (is108Mp) {
+      CameraCharacteristicsHelper.format108MpPlanLabel(highResPlan)
+    } else {
+      CameraCharacteristicsHelper.formatResolutionLabel(captureSize)
+    }
     onCapabilitiesUpdated(
       CameraCharacteristicsHelper.readCapabilities(
         cameraManager = cameraManager,
@@ -867,26 +987,30 @@ class TucanaCameraEngine(
       )
     )
 
+    val readerCapacity = when {
+      isSuperResBurstSession -> 4
+      is108Mp -> 1
+      else -> 2
+    }
     val sReader = ImageReader.newInstance(
       captureSize.width,
       captureSize.height,
       captureFormat,
-      if (is108Mp) 1 else 2,
+      readerCapacity,
     )
     val activeW = captureSize.width
     val sensorOrientSnap = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
     val yuvOrientation = computeJpegRotation(sensorOrientSnap, chars)
+    val superResSnap = isSuperResBurstSession
 
     sReader.setOnImageAvailableListener({ reader ->
       val ratioSnap = currentRatio
       val screenAspectSnap = fullScreenAspect
-      val prefix = when {
-        is108Mp && activeW >= 12000 -> "IMG_108MP"
-        is108Mp && activeW >= 6000 -> "IMG_27MP"
-        else -> "IMG"
-      }
+      val modeSnap = currentMode
+      val zoomSnap = currentZoomRatio
+      val prefix = if (is108Mp) "IMG_108MP" else "IMG"
       val baseNameSnap = mediaRepo.createTimestampName(prefix)
-      val bokehCfg = if (currentMode == CameraMode.PORTRAIT) {
+      val bokehCfg = if (modeSnap == CameraMode.PORTRAIT) {
         PortraitBokehConfig(
           fNumber = portraitFNumber,
           subjectCenterX = portraitSubjectCenter.first,
@@ -898,7 +1022,26 @@ class TucanaCameraEngine(
         null
       }
 
-      if (captureFormat == ImageFormat.YUV_420_888) {
+      if (superResSnap && captureFormat == ImageFormat.YUV_420_888) {
+        val img = runCatching { reader.acquireNextImage() ?: reader.acquireLatestImage() }.getOrNull()
+          ?: return@setOnImageAvailableListener
+        val nv21 = img.use { yuv -> mediaRepo.imageToNv21(yuv) }
+        if (nv21 != null) {
+          if (!burstInProgress) {
+            burstFrames.clear()
+            burstFrames.add(nv21)
+            burstOrientationDeg = yuvOrientation
+            burstBaseName = baseNameSnap
+            burstInProgress = true
+            flushSuperResBurstLocked()
+          } else {
+            burstFrames.add(nv21)
+            if (burstFrames.size >= SUPER_RES_BURST_FRAMES) {
+              flushSuperResBurstLocked()
+            }
+          }
+        }
+      } else if (captureFormat == ImageFormat.YUV_420_888) {
         val img = runCatching { reader.acquireLatestImage() }.getOrNull()
           ?: return@setOnImageAvailableListener
         ioExecutor.execute {
@@ -908,6 +1051,8 @@ class TucanaCameraEngine(
                 yuvImage = yuv,
                 orientationDegrees = yuvOrientation,
                 baseName = baseNameSnap,
+                mode = modeSnap,
+                zoomRatio = zoomSnap,
               )
               onStatusMessage(null)
               if (uri != null) {
@@ -1016,9 +1161,9 @@ class TucanaCameraEngine(
         highRes108Tier += 1
         onStatusMessage(
           when (highRes108Tier) {
-            1 -> "108 MP YUV natif…"
-            2 -> "Mode 27 MP HD (6016×4512)"
-            else -> "Mode 12 MP standard"
+            1 -> "108 MP YUV HAL…"
+            2 -> "108 MP · Super-Résolution C++"
+            else -> "Repli 12 MP standard"
           }
         )
         createCaptureSessionLocked()
@@ -1027,6 +1172,7 @@ class TucanaCameraEngine(
         onStatusMessage("Capteur $activeId refusé → Principal (ID 0)")
         reopenCameraLocked("0")
       } else {
+        onLensSwitching(false)
         onError("Configuration de session impossible (capteur $activeId)")
       }
     }
@@ -1040,6 +1186,7 @@ class TucanaCameraEngine(
         mainRecoveryAttempts = 0
         captureSession = session
         updateRepeatingPreviewLocked()
+        onLensSwitching(false)
       }
 
       override fun onConfigureFailed(session: CameraCaptureSession) {
@@ -1048,18 +1195,12 @@ class TucanaCameraEngine(
       }
     }
 
-    val createdCustomQcfa = if (highResPlan.useQcfaSession && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      tryCreateCustomQcfaSession(device, targets, callback)
-    } else {
-      false
-    }
-    if (createdCustomQcfa) return
-
     runCatching {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val configs = targets.map { OutputConfiguration(it) }
+        val sessionType = if (highResPlan.useQcfaSession) OPMODE_QCFA else SessionConfiguration.SESSION_REGULAR
         val sessionConfig = SessionConfiguration(
-          SessionConfiguration.SESSION_REGULAR,
+          sessionType,
           configs,
           sessionExecutor,
           callback,
@@ -1083,27 +1224,6 @@ class TucanaCameraEngine(
       Log.w(TAG, "createCaptureSession synchronous failure: ${err.message}")
       handleSessionFailure()
     }
-  }
-
-  @Suppress("DiscouragedPrivateApi")
-  private fun tryCreateCustomQcfaSession(
-    device: CameraDevice,
-    targets: List<Surface>,
-    callback: CameraCaptureSession.StateCallback,
-  ): Boolean {
-    return runCatching {
-      val configs = targets.map { OutputConfiguration(it) }
-      val method = CameraDevice::class.java.getMethod(
-        "createCustomCaptureSession",
-        android.hardware.camera2.params.InputConfiguration::class.java,
-        List::class.java,
-        Int::class.javaPrimitiveType,
-        CameraCaptureSession.StateCallback::class.java,
-        Handler::class.java,
-      )
-      method.invoke(device, null, configs, OPMODE_QCFA, callback, cameraHandler)
-      true
-    }.getOrDefault(false)
   }
 
   private fun scheduleRepeatingPreviewLocked() {
@@ -1177,6 +1297,11 @@ class TucanaCameraEngine(
       val builder = device.createCaptureRequest(template)
       builder.addTarget(pSurface)
       portraitAnalysisReader?.surface?.takeIf { it.isValid }?.let { builder.addTarget(it) }
+      if (currentMode != CameraMode.VIDEO) {
+        CameraCharacteristicsHelper.chooseSafePreviewFpsRange(chars)?.let { fps ->
+          builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
+        }
+      }
       applyCommonParams(builder, chars, isStillCapture = false)
       session.setRepeatingRequest(
         builder.build(),
@@ -1193,20 +1318,23 @@ class TucanaCameraEngine(
     chars: CameraCharacteristics,
     isStillCapture: Boolean,
   ) {
-    if (currentCameraId == "10" || currentCameraId == "6") {
-      XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.SMOOTH_TRANSITION_ENABLED, 1)
-      XiaomiVendorTags.setByte(
-        builder,
-        chars,
-        XiaomiVendorTags.SAT_IS_ZOOMING,
-        if (isZoomWheelDragging) 1 else 0,
+    // Activate OIS whenever supported (crucial for crisp 5x OV08A10 & 1x S5KHMX stability)
+    val oisModes = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+    if (oisModes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
+      builder.set(
+        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON,
       )
+    }
+
+    if (currentCameraId == "6") {
+      XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.SMOOTH_TRANSITION_ENABLED, 1)
     }
 
     val effectiveZoom = when {
       currentMode == CameraMode.PRO || currentMode == CameraMode.MP_108 || is108Mp -> 1.0f
       currentMode == CameraMode.MACRO || currentLens == TucanaLens.MACRO -> 1.0f
-      currentCameraId == "10" || currentCameraId == "6" -> currentZoomRatio.coerceAtLeast(1.0f)
+      currentCameraId == "6" -> currentZoomRatio.coerceAtLeast(1.0f)
       currentCameraId == "5" -> (currentZoomRatio / 5.0f).coerceAtLeast(1.0f)
       currentCameraId == "2" -> (currentZoomRatio / 2.0f).coerceAtLeast(1.0f)
       currentCameraId == "3" -> (currentZoomRatio / 0.6f).coerceAtLeast(1.0f)
@@ -1306,11 +1434,11 @@ class TucanaCameraEngine(
       XiaomiVendorTags.MACRO_MODE_ENABLED,
       if (currentMode == CameraMode.MACRO || currentLens == TucanaLens.MACRO) 1 else 0,
     )
-    val effectiveHdr = if (currentMode == CameraMode.MACRO || currentLens == TucanaLens.MACRO || is108Mp) {
-      HdrMode.OFF
-    } else {
-      currentHdr
-    }
+    val disableHdrForStability = currentMode == CameraMode.MACRO ||
+      currentLens == TucanaLens.MACRO ||
+      is108Mp ||
+      (currentCameraId == "5" && isZoomWheelDragging)
+    val effectiveHdr = if (disableHdrForStability) HdrMode.OFF else currentHdr
     when (effectiveHdr) {
       HdrMode.AUTO -> {
         XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_ENABLED, 1)
@@ -1492,6 +1620,9 @@ class TucanaCameraEngine(
   }
 
   private fun releaseReadersLocked() {
+    cancelBurstTimerLocked()
+    burstInProgress = false
+    burstFrames.clear()
     runCatching { stillReader?.close() }
     stillReader = null
     runCatching { rawReader?.close() }

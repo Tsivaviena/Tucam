@@ -31,7 +31,7 @@ mask_conflicting_camera "Aperture"
 mask_conflicting_camera "Camera2"
 mask_conflicting_camera "MiuiCamera"
 
-ui_print "- Application des permissions système priv-app & libtucana_turbo.so..."
+ui_print "- Application des permissions système priv-app & 10 moteurs C++ (libtucana_*.so)..."
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 if [ -d "$MODPATH/system/priv-app/Tucam/lib/arm64" ]; then
   set_perm_recursive "$MODPATH/system/priv-app/Tucam/lib/arm64" 0 0 0755 0755

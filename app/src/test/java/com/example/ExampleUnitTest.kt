@@ -6,6 +6,7 @@ import com.example.camera.model.CameraUiState
 import com.example.camera.model.ProOutputFormat
 import com.example.camera.model.SensorCapabilities
 import com.example.camera.model.TucanaLens
+import com.example.camera.turbo.TucanaNativeSuite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -74,36 +75,61 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun computeUiZoomBoundsReturns50xForSatBokehUwAndTele5x() {
+  fun computeUiZoomBoundsAreBidirectionalAcrossAllPhysicalRearSensors() {
     val helper = com.example.camera.engine.CameraCharacteristicsHelper
     val baseCaps = SensorCapabilities(
       zoomRange = 1.0f..10.0f,
-      availableIds = listOf("0", "1", "2", "3", "4", "5", "6", "10"),
+      availableIds = listOf("0", "1", "2", "3", "4", "5", "6"),
     )
 
-    val satBounds = helper.computeUiZoomBounds("10", baseCaps.copy(activeCameraId = "10", zoomRange = 0.6f..50f))
-    assertEquals(0.6f, satBounds.start, 0.001f)
-    assertEquals(50.0f, satBounds.endInclusive, 0.001f)
+    listOf("3", "0", "2", "5", "6").forEach { camId ->
+      val bounds = helper.computeUiZoomBounds(camId, baseCaps.copy(activeCameraId = camId))
+      assertEquals(0.6f, bounds.start, 0.001f)
+      assertEquals(50.0f, bounds.endInclusive, 0.001f)
+    }
 
-    val bokehBounds = helper.computeUiZoomBounds("6", baseCaps.copy(activeCameraId = "6", zoomRange = 1.0f..50f))
-    assertEquals(0.6f, bokehBounds.start, 0.001f)
-    assertEquals(50.0f, bokehBounds.endInclusive, 0.001f)
-
-    val uwBounds = helper.computeUiZoomBounds("3", baseCaps.copy(activeCameraId = "3", zoomRange = 1.0f..10f))
-    assertEquals(0.6f, uwBounds.start, 0.001f)
-    assertEquals(50.0f, uwBounds.endInclusive, 0.001f)
-
-    val tele5xBounds = helper.computeUiZoomBounds("5", baseCaps.copy(activeCameraId = "5", zoomRange = 1.0f..10f))
-    assertEquals(5.0f, tele5xBounds.start, 0.001f)
-    assertEquals(50.0f, tele5xBounds.endInclusive, 0.001f)
-
-    val mainBounds = helper.computeUiZoomBounds("0", baseCaps.copy(activeCameraId = "0", zoomRange = 1.0f..10f))
-    assertEquals(0.6f, mainBounds.start, 0.001f)
-    assertEquals(50.0f, mainBounds.endInclusive, 0.001f)
-
-    val mainIsolated = helper.computeUiZoomBounds("0", SensorCapabilities(activeCameraId = "0", zoomRange = 1.0f..10f, availableIds = listOf("0", "1")))
+    val mainIsolated = helper.computeUiZoomBounds(
+      "0",
+      SensorCapabilities(activeCameraId = "0", zoomRange = 1.0f..10.0f, availableIds = listOf("0", "1")),
+    )
     assertEquals(1.0f, mainIsolated.start, 0.001f)
     assertEquals(10.0f, mainIsolated.endInclusive, 0.001f)
+  }
+
+  @Test
+  fun nativeSuiteDeclares10EnginesAndPhysicalZoomHysteresisWorks() {
+    assertEquals(10, TucanaNativeSuite.totalCount)
+    assertEquals(10, TucanaNativeSuite.ALL_ENGINE_NAMES.distinct().size)
+
+    assertEquals(
+      TucanaLens.ULTRA_WIDE,
+      TucanaNativeSuite.selectPhysicalLensForZoom(0.6f, TucanaLens.MAIN, hasUw = true, has2x = true, has5x = true),
+    )
+    // Hysteresis keeps ULTRA_WIDE up to 1.03x when already on ULTRA_WIDE
+    assertEquals(
+      TucanaLens.ULTRA_WIDE,
+      TucanaNativeSuite.selectPhysicalLensForZoom(1.01f, TucanaLens.ULTRA_WIDE, hasUw = true, has2x = true, has5x = true),
+    )
+    assertEquals(
+      TucanaLens.MAIN,
+      TucanaNativeSuite.selectPhysicalLensForZoom(1.05f, TucanaLens.ULTRA_WIDE, hasUw = true, has2x = true, has5x = true),
+    )
+    assertEquals(
+      TucanaLens.TELE_2X,
+      TucanaNativeSuite.selectPhysicalLensForZoom(2.0f, TucanaLens.MAIN, hasUw = true, has2x = true, has5x = true),
+    )
+    assertEquals(
+      TucanaLens.TELE_5X,
+      TucanaNativeSuite.selectPhysicalLensForZoom(5.0f, TucanaLens.TELE_2X, hasUw = true, has2x = true, has5x = true),
+    )
+    assertEquals(
+      TucanaLens.TELE_5X,
+      TucanaNativeSuite.selectPhysicalLensForZoom(4.8f, TucanaLens.TELE_5X, hasUw = true, has2x = true, has5x = true),
+    )
+    assertEquals(
+      TucanaLens.TELE_2X,
+      TucanaNativeSuite.selectPhysicalLensForZoom(4.6f, TucanaLens.TELE_5X, hasUw = true, has2x = true, has5x = true),
+    )
   }
 
   @Test
