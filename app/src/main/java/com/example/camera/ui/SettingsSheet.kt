@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,8 +65,55 @@ import com.example.camera.model.AppThemeMode
 import com.example.camera.model.CameraUiState
 import com.example.camera.model.ProOutputFormat
 import com.example.camera.model.VideoQualityOption
-import com.example.ui.theme.SapphireBlue
-import com.example.ui.theme.TurboEmerald
+
+private data class SettingsPalette(
+  val sheetBg: Color,
+  val cardSurface: Color,
+  val controlWell: Color,
+  val activeSegment: Color,
+  val primaryInk: Color,
+  val secondaryInk: Color,
+  val hairline: Color,
+  val checkFill: Color,
+  val checkGlyph: Color,
+  val subtleSage: Color,
+)
+
+@Composable
+private fun rememberSettingsPalette(themeMode: AppThemeMode): SettingsPalette {
+  val isDark = when (themeMode) {
+    AppThemeMode.DARK -> true
+    AppThemeMode.LIGHT -> false
+    AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+  }
+  return if (isDark) {
+    SettingsPalette(
+      sheetBg = Color(0xFF0D0E12),
+      cardSurface = Color(0xFF17181D),
+      controlWell = Color(0xFF22242C),
+      activeSegment = Color(0xFF333642),
+      primaryInk = Color(0xFFF3F4F6),
+      secondaryInk = Color(0xFF9398A4),
+      hairline = Color(0x1CFFFFFF),
+      checkFill = Color(0xFFF3F4F6),
+      checkGlyph = Color(0xFF111216),
+      subtleSage = Color(0xFF6B9E82),
+    )
+  } else {
+    SettingsPalette(
+      sheetBg = Color(0xFFF2F2F7),
+      cardSurface = Color(0xFFFFFFFF),
+      controlWell = Color(0xFFE7E9EF),
+      activeSegment = Color(0xFFFFFFFF),
+      primaryInk = Color(0xFF14161B),
+      secondaryInk = Color(0xFF686D78),
+      hairline = Color(0x14000000),
+      checkFill = Color(0xFF1C1F26),
+      checkGlyph = Color(0xFFFFFFFF),
+      subtleSage = Color(0xFF4C7F63),
+    )
+  }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,22 +126,22 @@ fun SettingsSheet(
 ) {
   BackHandler(enabled = true, onBack = onDismiss)
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  val colors = MaterialTheme.colorScheme
+  val palette = rememberSettingsPalette(state.settings.themeMode)
 
-  // Solid opaque MIUI / HyperOS style sheet (explicitly zero glass/blur transparency)
+  // Calm monochrome editorial HyperOS / iOS Camera style (solid opaque cards, zero loud colors)
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
-    containerColor = colors.background,
-    contentColor = colors.onBackground,
+    containerColor = palette.sheetBg,
+    contentColor = palette.primaryInk,
     dragHandle = {
       Box(
         modifier = Modifier
           .padding(top = 12.dp, bottom = 6.dp)
-          .width(40.dp)
+          .width(38.dp)
           .height(4.dp)
           .clip(CircleShape)
-          .background(colors.outline),
+          .background(palette.hairline),
       )
     },
   ) {
@@ -106,11 +154,10 @@ fun SettingsSheet(
         .navigationBarsPadding()
         .padding(horizontal = 20.dp, vertical = 6.dp),
     ) {
-      // Header
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(bottom = 14.dp),
+          .padding(bottom = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -119,7 +166,7 @@ fun SettingsSheet(
             text = stringResource(R.string.settings_title),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            color = colors.onBackground,
+            color = palette.primaryInk,
           )
           Spacer(modifier = Modifier.height(6.dp))
           Row(
@@ -129,31 +176,36 @@ fun SettingsSheet(
             Text(
               text = stringResource(R.string.settings_subtitle),
               style = MaterialTheme.typography.labelMedium,
-              color = colors.onSurfaceVariant,
+              color = palette.secondaryInk,
             )
             val engineReady = state.nativeLoadedCount >= state.nativeTotalCount
-            val badgeBg = if (engineReady) TurboEmerald.copy(alpha = 0.16f) else colors.primaryContainer
-            val badgeFg = if (engineReady) TurboEmerald else colors.primary
             Row(
               modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(badgeBg)
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.controlWell)
                 .padding(horizontal = 8.dp, vertical = 3.dp)
                 .testTag("settings_native_status_pill"),
               verticalAlignment = Alignment.CenterVertically,
             ) {
+              Box(
+                modifier = Modifier
+                  .size(6.dp)
+                  .clip(CircleShape)
+                  .background(if (engineReady) palette.subtleSage else palette.secondaryInk),
+              )
+              Spacer(modifier = Modifier.width(5.dp))
               Icon(
                 imageVector = Icons.Outlined.Memory,
                 contentDescription = null,
-                tint = badgeFg,
-                modifier = Modifier.size(13.dp),
+                tint = palette.secondaryInk,
+                modifier = Modifier.size(12.dp),
               )
               Spacer(modifier = Modifier.width(4.dp))
               Text(
-                text = "${state.nativeLoadedCount}/${state.nativeTotalCount} moteurs C++",
+                text = "${state.nativeLoadedCount}/${state.nativeTotalCount}",
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = badgeFg,
+                fontWeight = FontWeight.Medium,
+                color = palette.secondaryInk,
               )
             }
           }
@@ -164,29 +216,29 @@ fun SettingsSheet(
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
-            .background(colors.surfaceVariant)
+            .background(palette.controlWell)
             .testTag("settings_close_button"),
         ) {
           Icon(
             imageVector = Icons.Outlined.Close,
             contentDescription = stringResource(R.string.cd_close),
-            tint = colors.onSurface,
-            modifier = Modifier.size(20.dp),
+            tint = palette.primaryInk,
+            modifier = Modifier.size(19.dp),
           )
         }
       }
 
-      // Section 1: Apparence (Opaque HyperOS card + Segmented Pill)
-      GroupSectionLabel(text = stringResource(R.string.settings_section_appearance))
-      GroupedOpaqueCard {
+      GroupSectionLabel(text = stringResource(R.string.settings_section_appearance), palette = palette)
+      GroupedOpaqueCard(palette = palette) {
         Column(modifier = Modifier.padding(16.dp)) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            SquircleIconBadge(
+            NeutralIconTile(
               icon = Icons.Outlined.Palette,
-              accent = SapphireBlue,
+              active = true,
+              palette = palette,
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -194,12 +246,12 @@ fun SettingsSheet(
                 text = stringResource(R.string.settings_theme_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface,
+                color = palette.primaryInk,
               )
               Text(
                 text = state.settings.themeMode.label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
+                color = palette.secondaryInk,
               )
             }
           }
@@ -209,22 +261,17 @@ fun SettingsSheet(
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .clip(RoundedCornerShape(16.dp))
-              .background(colors.surfaceVariant)
+              .clip(RoundedCornerShape(14.dp))
+              .background(palette.controlWell)
               .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             AppThemeMode.entries.forEach { mode ->
               val selected = state.settings.themeMode == mode
-              val bgColor by animateColorAsState(
-                targetValue = if (selected) colors.primaryContainer else Color.Transparent,
+              val segBg by animateColorAsState(
+                targetValue = if (selected) palette.activeSegment else Color.Transparent,
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "theme_pill_bg",
-              )
-              val borderColor by animateColorAsState(
-                targetValue = if (selected) colors.primary else Color.Transparent,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "theme_pill_border",
+                label = "theme_seg_bg",
               )
               val icon = when (mode) {
                 AppThemeMode.LIGHT -> Icons.Outlined.LightMode
@@ -235,9 +282,8 @@ fun SettingsSheet(
                 modifier = Modifier
                   .weight(1f)
                   .minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(bgColor)
-                  .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(segBg)
                   .clickable { onSelectTheme(mode) }
                   .padding(horizontal = 6.dp, vertical = 10.dp)
                   .testTag("settings_theme_${mode.name.lowercase()}"),
@@ -247,7 +293,7 @@ fun SettingsSheet(
                 Icon(
                   imageVector = icon,
                   contentDescription = null,
-                  tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                  tint = if (selected) palette.primaryInk else palette.secondaryInk,
                   modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -255,7 +301,7 @@ fun SettingsSheet(
                   text = mode.label,
                   style = MaterialTheme.typography.labelLarge,
                   fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                  color = if (selected) colors.primary else colors.onSurfaceVariant,
+                  color = if (selected) palette.primaryInk else palette.secondaryInk,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -267,23 +313,22 @@ fun SettingsSheet(
 
       Spacer(modifier = Modifier.height(20.dp))
 
-      // Section 2: Sortie Photo PRO (Opaque HyperOS grouped radio list)
-      GroupSectionLabel(text = stringResource(R.string.settings_section_photo))
-      GroupedOpaqueCard {
+      GroupSectionLabel(text = stringResource(R.string.settings_section_photo), palette = palette)
+      GroupedOpaqueCard(palette = palette) {
         ProOutputFormat.entries.forEachIndexed { index, format ->
           val selected = state.settings.proOutputFormat == format
-          val (badgeIcon, badgeColor) = when (format) {
-            ProOutputFormat.JPEG -> Icons.Outlined.Photo to SapphireBlue
-            ProOutputFormat.RAW_DNG -> Icons.Outlined.Tune to colors.primary
-            ProOutputFormat.RAW_AND_JPEG -> Icons.Outlined.Layers to TurboEmerald
+          val icon = when (format) {
+            ProOutputFormat.JPEG -> Icons.Outlined.Photo
+            ProOutputFormat.RAW_DNG -> Icons.Outlined.Tune
+            ProOutputFormat.RAW_AND_JPEG -> Icons.Outlined.Layers
           }
           GroupedOptionRow(
-            icon = badgeIcon,
-            badgeColor = badgeColor,
+            icon = icon,
             title = format.label,
             subtitle = format.description,
             selected = selected,
             tagPill = null,
+            palette = palette,
             onClick = { onSelectProFormat(format) },
             modifier = Modifier.testTag("settings_pro_format_${format.name.lowercase()}"),
           )
@@ -291,7 +336,7 @@ fun SettingsSheet(
             HorizontalDivider(
               modifier = Modifier.padding(start = 60.dp, end = 16.dp),
               thickness = 0.7.dp,
-              color = colors.outline.copy(alpha = 0.45f),
+              color = palette.hairline,
             )
           }
         }
@@ -299,23 +344,22 @@ fun SettingsSheet(
 
       Spacer(modifier = Modifier.height(20.dp))
 
-      // Section 3: Qualité Vidéo (Opaque HyperOS grouped rows with definition pill)
-      GroupSectionLabel(text = stringResource(R.string.settings_section_video))
-      GroupedOpaqueCard {
+      GroupSectionLabel(text = stringResource(R.string.settings_section_video), palette = palette)
+      GroupedOpaqueCard(palette = palette) {
         VideoQualityOption.entries.forEachIndexed { index, option ->
           val selected = state.settings.videoQuality == option
-          val (icon, badgeColor, resBadge) = when (option) {
-            VideoQualityOption.FHD_1080P_30 -> Triple(Icons.Outlined.Videocam, SapphireBlue, "FHD")
-            VideoQualityOption.FHD_1080P_60 -> Triple(Icons.Outlined.Speed, TurboEmerald, "60 FPS")
-            VideoQualityOption.UHD_4K_30 -> Triple(Icons.Outlined.HighQuality, colors.primary, "4K UHD")
+          val (icon, resBadge) = when (option) {
+            VideoQualityOption.FHD_1080P_30 -> Icons.Outlined.Videocam to "FHD"
+            VideoQualityOption.FHD_1080P_60 -> Icons.Outlined.Speed to "60 FPS"
+            VideoQualityOption.UHD_4K_30 -> Icons.Outlined.HighQuality to "4K UHD"
           }
           GroupedOptionRow(
             icon = icon,
-            badgeColor = badgeColor,
             title = option.label,
             subtitle = option.detailLabel,
             selected = selected,
             tagPill = resBadge,
+            palette = palette,
             onClick = { onSelectVideoQuality(option) },
             modifier = Modifier.testTag("settings_video_${option.name.lowercase()}"),
           )
@@ -323,7 +367,7 @@ fun SettingsSheet(
             HorizontalDivider(
               modifier = Modifier.padding(start = 60.dp, end = 16.dp),
               thickness = 0.7.dp,
-              color = colors.outline.copy(alpha = 0.45f),
+              color = palette.hairline,
             )
           }
         }
@@ -335,49 +379,50 @@ fun SettingsSheet(
 }
 
 @Composable
-private fun GroupSectionLabel(text: String) {
+private fun GroupSectionLabel(text: String, palette: SettingsPalette) {
   Text(
     text = text.uppercase(),
     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
     fontWeight = FontWeight.SemiBold,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    color = palette.secondaryInk,
     modifier = Modifier.padding(start = 10.dp, bottom = 8.dp),
   )
 }
 
 @Composable
 private fun GroupedOpaqueCard(
+  palette: SettingsPalette,
   content: @Composable () -> Unit,
 ) {
-  val colors = MaterialTheme.colorScheme
   Column(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(22.dp))
-      .background(colors.surface)
-      .border(0.8.dp, colors.outline, RoundedCornerShape(22.dp)),
+      .clip(RoundedCornerShape(20.dp))
+      .background(palette.cardSurface)
+      .border(0.7.dp, palette.hairline, RoundedCornerShape(20.dp)),
   ) {
     content()
   }
 }
 
 @Composable
-private fun SquircleIconBadge(
+private fun NeutralIconTile(
   icon: ImageVector,
-  accent: Color,
+  active: Boolean,
+  palette: SettingsPalette,
 ) {
   Box(
     modifier = Modifier
       .size(34.dp)
       .clip(RoundedCornerShape(10.dp))
-      .background(accent.copy(alpha = 0.16f)),
+      .background(palette.controlWell),
     contentAlignment = Alignment.Center,
   ) {
     Icon(
       imageVector = icon,
       contentDescription = null,
-      tint = accent,
-      modifier = Modifier.size(19.dp),
+      tint = if (active) palette.primaryInk else palette.secondaryInk,
+      modifier = Modifier.size(18.dp),
     )
   }
 }
@@ -385,31 +430,24 @@ private fun SquircleIconBadge(
 @Composable
 private fun GroupedOptionRow(
   icon: ImageVector,
-  badgeColor: Color,
   title: String,
   subtitle: String,
   selected: Boolean,
   tagPill: String?,
+  palette: SettingsPalette,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val colors = MaterialTheme.colorScheme
-  val rowBg by animateColorAsState(
-    targetValue = if (selected) colors.primaryContainer.copy(alpha = 0.48f) else colors.surface,
-    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-    label = "row_bg",
-  )
-
   Row(
     modifier = modifier
       .fillMaxWidth()
       .minimumInteractiveComponentSize()
-      .background(rowBg)
+      .background(palette.cardSurface)
       .clickable(onClick = onClick)
       .padding(horizontal = 16.dp, vertical = 14.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    SquircleIconBadge(icon = icon, accent = badgeColor)
+    NeutralIconTile(icon = icon, active = selected, palette = palette)
     Spacer(modifier = Modifier.width(12.dp))
 
     Column(modifier = Modifier.weight(1f)) {
@@ -420,23 +458,21 @@ private fun GroupedOptionRow(
         Text(
           text = title,
           style = MaterialTheme.typography.titleMedium,
-          fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-          color = if (selected) colors.primary else colors.onSurface,
+          fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+          color = palette.primaryInk,
         )
         if (tagPill != null) {
           Box(
             modifier = Modifier
-              .clip(RoundedCornerShape(7.dp))
-              .background(
-                if (selected) colors.primary.copy(alpha = 0.2f) else colors.surfaceVariant
-              )
+              .clip(RoundedCornerShape(6.dp))
+              .background(palette.controlWell)
               .padding(horizontal = 7.dp, vertical = 2.dp),
           ) {
             Text(
               text = tagPill,
               style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-              color = if (selected) colors.primary else colors.onSurfaceVariant,
+              fontWeight = FontWeight.Medium,
+              color = if (selected) palette.primaryInk else palette.secondaryInk,
             )
           }
         }
@@ -445,7 +481,7 @@ private fun GroupedOptionRow(
       Text(
         text = subtitle,
         style = MaterialTheme.typography.bodyMedium,
-        color = colors.onSurfaceVariant,
+        color = palette.secondaryInk,
       )
     }
 
@@ -455,10 +491,10 @@ private fun GroupedOptionRow(
       modifier = Modifier
         .size(22.dp)
         .clip(CircleShape)
-        .background(if (selected) colors.primary else colors.surfaceVariant)
+        .background(if (selected) palette.checkFill else palette.controlWell)
         .border(
-          width = if (selected) 0.dp else 1.dp,
-          color = if (selected) colors.primary else colors.outline,
+          width = if (selected) 0.dp else 0.8.dp,
+          color = if (selected) palette.checkFill else palette.hairline,
           shape = CircleShape,
         ),
       contentAlignment = Alignment.Center,
@@ -467,7 +503,7 @@ private fun GroupedOptionRow(
         Icon(
           imageVector = Icons.Outlined.Check,
           contentDescription = null,
-          tint = colors.onPrimary,
+          tint = palette.checkGlyph,
           modifier = Modifier.size(14.dp),
         )
       }

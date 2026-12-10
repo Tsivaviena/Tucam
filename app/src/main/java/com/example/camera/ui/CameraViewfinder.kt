@@ -151,13 +151,13 @@ fun CameraViewfinder(
 
   LaunchedEffect(Unit) {
     while (true) {
-      delay(1600L)
+      delay(2000L)
       if (latestIsBusy || latestIsLensSwitching) {
         lastFrameTickMs = System.currentTimeMillis()
         continue
       }
       val lastTick = lastFrameTickMs
-      if (lastTick > 0L && System.currentTimeMillis() - lastTick > 2800L) {
+      if (lastTick > 0L && System.currentTimeMillis() - lastTick > 4200L) {
         lastFrameTickMs = System.currentTimeMillis()
         latestOnStreamStalled()
       }

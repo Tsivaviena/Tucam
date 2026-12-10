@@ -163,6 +163,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   fun selectMode(mode: CameraMode) {
     if (_uiState.value.isRecording) return
     lensSwitchJob?.cancel()
+    engine.resetRecoveryState()
     if (mode != CameraMode.PORTRAIT) {
       _portraitMaskFlow.value = null
     }
@@ -186,6 +187,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         activeProParam = if (mode == CameraMode.PRO) state.activeProParam else null,
         zoomRatio = nextZoom,
         isZoomWheelOpen = false,
+        statusBanner = null,
         hasSemanticPortraitSubject = if (mode == CameraMode.PORTRAIT) state.hasSemanticPortraitSubject else false,
       )
     }
@@ -195,6 +197,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   fun selectLens(lens: TucanaLens) {
     if (_uiState.value.isRecording) return
     lensSwitchJob?.cancel()
+    engine.resetRecoveryState()
     if (!lens.isFront) {
       lastRearLens = lens
     }

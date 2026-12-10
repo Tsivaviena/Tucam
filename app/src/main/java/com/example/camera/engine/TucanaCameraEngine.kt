@@ -59,8 +59,8 @@ class TucanaCameraEngine(
 ) {
   companion object {
     private const val TAG = "TucanaCameraEngine"
-    private const val CLOSE_WATCHDOG_MS = 3500L
-    private const val FIRST_FRAME_WATCHDOG_MS = 1500L
+    private const val CLOSE_WATCHDOG_MS = 1800L
+    private const val FIRST_FRAME_WATCHDOG_MS = 1600L
     private const val BURST_TIMEOUT_MS = 2200L
     private const val MAX_RECOVERY_ATTEMPTS = 4
     private const val OPMODE_QCFA = 0x8009
@@ -97,6 +97,7 @@ class TucanaCameraEngine(
 
   private var cameraDevice: CameraDevice? = null
   private var closingCameraDevice: CameraDevice? = null
+  private var openingCameraId: String? = null
   private var pendingOpenCameraId: String? = null
   private var pendingOpenGen: Long = 0L
   private var closeWatchdogRunnable: Runnable? = null
@@ -207,11 +208,17 @@ class TucanaCameraEngine(
     }
   }
 
+  fun resetRecoveryState() {
+    cameraHandler.post {
+      mainRecoveryAttempts = 0
+    }
+  }
+
   fun recoverStreamIfStalled() {
     cameraHandler.post {
       if (isClosing.get() || isAppPaused || mediaRecorder != null) return@post
       if (previewSurfaceTexture == null) return@post
-      if (closingCameraDevice != null || pendingOpenCameraId != null) return@post
+      if (closingCameraDevice != null || pendingOpenCameraId != null || openingCameraId != null) return@post
       val activeId = currentCameraId ?: "0"
       if (cameraDevice == null || captureSession == null || previewSurface?.isValid != true) {
         Log.w(TAG, "Stream watchdog detected inactive pipeline; cleanly reopening sensor")
@@ -273,7 +280,7 @@ class TucanaCameraEngine(
         lens = lens,
         enable108Mp = effective108Mp,
       )
-      val activeOrPendingId = pendingOpenCameraId ?: currentCameraId
+      val activeOrPendingId = pendingOpenCameraId ?: openingCameraId ?: currentCameraId
       val cameraIdChanged = resolvedId != null && resolvedId != activeOrPendingId
 
       val needsSessionRebuild =
@@ -321,12 +328,12 @@ class TucanaCameraEngine(
 
       if (previewSurfaceTexture == null || isAppPaused) return@post
 
-      if (cameraIdChanged || (cameraDevice == null && closingCameraDevice == null && pendingOpenCameraId == null)) {
+      if (cameraIdChanged || (cameraDevice == null && closingCameraDevice == null && pendingOpenCameraId == null && openingCameraId == null)) {
         if (cameraIdChanged && activeOrPendingId != null) {
           onLensSwitching(true)
         }
         reopenCameraLocked(resolvedId)
-      } else if (pendingOpenCameraId != null || closingCameraDevice != null) {
+      } else if (pendingOpenCameraId != null || openingCameraId != null || closingCameraDevice != null) {
         // Transition in progress; onClosed/onOpened will apply latest state cleanly.
       } else if (needsSessionRebuild) {
         createCaptureSessionLocked()
@@ -782,7 +789,7 @@ class TucanaCameraEngine(
     pendingOpenCameraId = targetId
     pendingOpenGen = openGen
 
-    if (cameraDevice != null || closingCameraDevice != null) {
+    if (cameraDevice != null || closingCameraDevice != null || openingCameraId != null) {
       closeSessionAndDeviceLocked(waitForOnClosed = true)
       scheduleCloseWatchdogLocked(openGen)
       return
@@ -793,7 +800,7 @@ class TucanaCameraEngine(
 
   @SuppressLint("MissingPermission")
   private fun openPendingCameraLocked() {
-    if (isClosing.get() || isAppPaused || closingCameraDevice != null) return
+    if (isClosing.get() || isAppPaused || closingCameraDevice != null || openingCameraId != null) return
     val targetId = pendingOpenCameraId ?: return
     val openGen = pendingOpenGen
     if (openGen != openGeneration.get()) return
@@ -817,11 +824,13 @@ class TucanaCameraEngine(
     )
     onCapabilitiesUpdated(caps)
 
+    openingCameraId = targetId
     runCatching {
       cameraManager.openCamera(
         targetId,
         object : CameraDevice.StateCallback() {
           override fun onOpened(camera: CameraDevice) {
+            if (openingCameraId == targetId) openingCameraId = null
             if (openGen != openGeneration.get() || isClosing.get() || isAppPaused) {
               closingCameraDevice = camera
               runCatching { camera.close() }
@@ -833,6 +842,7 @@ class TucanaCameraEngine(
           }
 
           override fun onClosed(camera: CameraDevice) {
+            if (openingCameraId == targetId) openingCameraId = null
             if (closingCameraDevice === camera) {
               closingCameraDevice = null
             }
@@ -846,7 +856,9 @@ class TucanaCameraEngine(
           }
 
           override fun onDisconnected(camera: CameraDevice) {
+            if (openingCameraId == targetId) openingCameraId = null
             if (cameraDevice === camera) cameraDevice = null
+            previewSurfaceOwnerId = null
             closingCameraDevice = camera
             runCatching { camera.close() }
             onLensSwitching(false)
@@ -860,7 +872,9 @@ class TucanaCameraEngine(
           }
 
           override fun onError(camera: CameraDevice, error: Int) {
+            if (openingCameraId == targetId) openingCameraId = null
             if (cameraDevice === camera) cameraDevice = null
+            previewSurfaceOwnerId = null
             closingCameraDevice = camera
             runCatching { camera.close() }
             if (openGen != openGeneration.get() || isClosing.get() || isAppPaused) return
@@ -875,13 +889,13 @@ class TucanaCameraEngine(
               scheduleDelayedRecoveryLocked("0", 400L)
             } else if (mainRecoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
               mainRecoveryAttempts += 1
-              val delayMs = (350L * mainRecoveryAttempts).coerceAtMost(1500L)
+              val delayMs = (450L * mainRecoveryAttempts).coerceAtMost(1800L)
               Log.w(TAG, "Recovering camera $targetId from error=$error (attempt $mainRecoveryAttempts)")
               scheduleDelayedRecoveryLocked(targetId, delayMs)
             } else if (targetId != "0" && targetId != "1") {
               onLensSwitching(false)
               onStatusMessage("Repli vers capteur principal (ID 0)")
-              scheduleDelayedRecoveryLocked("0", 400L)
+              scheduleDelayedRecoveryLocked("0", 450L)
             } else {
               onLensSwitching(false)
               onError("Erreur Camera2 ($error) sur le capteur $targetId")
@@ -891,7 +905,15 @@ class TucanaCameraEngine(
         cameraHandler,
       )
     }.onFailure { err ->
-      if (targetId != "0" && targetId != "1") {
+      if (openingCameraId == targetId) openingCameraId = null
+      val isBusyException = (err as? android.hardware.camera2.CameraAccessException)?.reason in listOf(
+        android.hardware.camera2.CameraAccessException.CAMERA_IN_USE,
+        android.hardware.camera2.CameraAccessException.MAX_CAMERAS_IN_USE,
+      )
+      if (isBusyException && mainRecoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
+        mainRecoveryAttempts += 1
+        scheduleDelayedRecoveryLocked(targetId, 500L)
+      } else if (targetId != "0" && targetId != "1") {
         CameraCharacteristicsHelper.markCameraBlocked(targetId)
         onStatusMessage("Capteur $targetId refusé → Principal (ID 0)")
         reopenCameraLocked("0")
@@ -917,9 +939,10 @@ class TucanaCameraEngine(
     cancelCloseWatchdogLocked()
     val r = Runnable {
       if (isClosing.get() || isAppPaused || expectedGen != openGeneration.get()) return@Runnable
-      if (closingCameraDevice != null) {
-        Log.w(TAG, "Emergency close watchdog (3.5s) expired; clearing stale close handle")
+      if (closingCameraDevice != null || openingCameraId != null) {
+        Log.w(TAG, "Emergency close watchdog (1.8s) expired; clearing stale close/open handle")
         closingCameraDevice = null
+        openingCameraId = null
       }
       openPendingCameraLocked()
     }
@@ -1654,7 +1677,6 @@ class TucanaCameraEngine(
     cancelFirstFrameWatchdogLocked()
     captureSession?.let { sess ->
       runCatching { sess.stopRepeating() }
-      runCatching { sess.abortCaptures() }
       runCatching { sess.close() }
     }
     captureSession = null
@@ -1672,6 +1694,7 @@ class TucanaCameraEngine(
     runCatching { pendingVideoPfd?.close() }
     pendingVideoPfd = null
     closeSessionOnlyLocked()
+    previewSurfaceOwnerId = null
     val dev = cameraDevice
     cameraDevice = null
     if (dev != null) {

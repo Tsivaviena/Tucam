@@ -13,7 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,19 +41,25 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -262,7 +269,7 @@ fun CameraScreen(
             enter = fadeIn(),
             exit = fadeOut(),
           ) {
-            PortraitApertureBar(
+            PortraitApertureSlider(
               currentFNumber = uiState.portraitFNumber,
               onSelectFNumber = viewModel::updatePortraitFNumber,
               modifier = Modifier.padding(bottom = 8.dp),
@@ -410,20 +417,57 @@ private fun PermissionOnboarding(
 }
 
 @Composable
-private fun PortraitApertureBar(
+private fun PortraitApertureSlider(
   currentFNumber: Float,
   onSelectFNumber: (Float) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val stops = listOf(1.4f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f)
+  val haptic = LocalHapticFeedback.current
+  val minF = 1.4f
+  val maxF = 16.0f
+  val logMin = kotlin.math.ln(minF)
+  val logMax = kotlin.math.ln(maxF)
+  val logSpan = (logMax - logMin).coerceAtLeast(0.01f)
+  val latestF by rememberUpdatedState(currentFNumber.coerceIn(minF, maxF))
+  var dragF by remember { mutableFloatStateOf(currentFNumber) }
+  var lastTickBucket by remember { mutableFloatStateOf(-1f) }
+
+  val norm = ((kotlin.math.ln(currentFNumber.coerceIn(minF, maxF)) - logMin) / logSpan).coerceIn(0f, 1f)
+  val fLabel = if (currentFNumber >= 9.95f) {
+    "f/${kotlin.math.round(currentFNumber).toInt()}"
+  } else {
+    String.format(java.util.Locale.US, "f/%.1f", currentFNumber)
+  }
+
   Row(
     modifier = modifier
-      .clip(RoundedCornerShape(22.dp))
-      .background(Color(0x99101218))
-      .padding(horizontal = 10.dp, vertical = 4.dp)
-      .testTag("portrait_aperture_bar"),
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
+      .width(268.dp)
+      .heightIn(min = 48.dp)
+      .clip(RoundedCornerShape(24.dp))
+      .background(Color(0x9C0C0D12))
+      .border(0.8.dp, SubtleBorder, RoundedCornerShape(24.dp))
+      .pointerInput(Unit) {
+        detectHorizontalDragGestures(
+          onDragStart = {
+            dragF = latestF
+          },
+          onHorizontalDrag = { _, dragAmount ->
+            val curNorm = ((kotlin.math.ln(dragF.coerceIn(minF, maxF)) - logMin) / logSpan).coerceIn(0f, 1f)
+            val nextNorm = (curNorm + dragAmount / 320f).coerceIn(0f, 1f)
+            dragF = kotlin.math.exp(logMin + nextNorm * logSpan).coerceIn(minF, maxF)
+            val bucket = kotlin.math.round(nextNorm * 20f)
+            if (bucket != lastTickBucket) {
+              lastTickBucket = bucket
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            onSelectFNumber(dragF)
+          },
+        )
+      }
+      .padding(horizontal = 14.dp, vertical = 10.dp)
+      .testTag("portrait_aperture_slider"),
     verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Icon(
       imageVector = Icons.Outlined.BlurOn,
@@ -431,25 +475,41 @@ private fun PortraitApertureBar(
       tint = LeicaAmber,
       modifier = Modifier.size(16.dp),
     )
-    Spacer(modifier = Modifier.width(2.dp))
-    stops.forEach { stop ->
-      val active = kotlin.math.abs(currentFNumber - stop) < 0.15f
-      Box(
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .clip(RoundedCornerShape(12.dp))
-          .background(if (active) LeicaAmber else Color.White.copy(alpha = 0.12f))
-          .clickable { onSelectFNumber(stop) }
-          .padding(horizontal = 8.dp, vertical = 4.dp)
-          .testTag("portrait_f_${stop.toString().replace('.', '_')}"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = "f/${stop}",
-          style = MaterialTheme.typography.labelSmall,
-          color = if (active) Color.Black else PureWhite,
+    Text(
+      text = fLabel,
+      style = MaterialTheme.typography.labelLarge,
+      color = LeicaAmber,
+      modifier = Modifier.width(46.dp),
+    )
+    androidx.compose.foundation.Canvas(
+      modifier = Modifier
+        .weight(1f)
+        .height(22.dp),
+    ) {
+      val pad = 4.dp.toPx()
+      val span = (size.width - pad * 2f).coerceAtLeast(1f)
+      val midY = size.height / 2f
+      val totalTicks = 20
+      for (i in 0..totalTicks) {
+        val x = pad + (i.toFloat() / totalTicks.toFloat()) * span
+        val isMajor = i % 5 == 0
+        val halfH = if (isMajor) 5.5.dp.toPx() else 3.dp.toPx()
+        drawLine(
+          color = if (isMajor) PureWhite.copy(alpha = 0.65f) else OpticalGray.copy(alpha = 0.4f),
+          start = Offset(x, midY - halfH),
+          end = Offset(x, midY + halfH),
+          strokeWidth = if (isMajor) 1.4.dp.toPx() else 1.dp.toPx(),
+          cap = StrokeCap.Round,
         )
       }
+      val thumbX = pad + norm * span
+      drawLine(
+        color = LeicaAmber,
+        start = Offset(thumbX, midY - 9.dp.toPx()),
+        end = Offset(thumbX, midY + 9.dp.toPx()),
+        strokeWidth = 2.6.dp.toPx(),
+        cap = StrokeCap.Round,
+      )
     }
   }
 }
