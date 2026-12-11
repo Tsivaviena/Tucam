@@ -17,10 +17,11 @@ sleep 4
 LOG_DIR="/sdcard/CAMERA/LOG"
 if [ -d "/sdcard" ]; then
   mkdir -p "$LOG_DIR" 2>/dev/null || true
-  chmod 0775 "/sdcard/CAMERA" "$LOG_DIR" 2>/dev/null || true
+  chmod 0777 "/sdcard/CAMERA" "$LOG_DIR" 2>/dev/null || true
 fi
 
 if pm path "$PKG" >/dev/null 2>&1; then
+  appops set "$PKG" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true
   appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>/dev/null || true
   pm grant "$PKG" android.permission.CAMERA 2>/dev/null || true
   pm grant "$PKG" android.permission.RECORD_AUDIO 2>/dev/null || true

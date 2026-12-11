@@ -65,10 +65,14 @@
     <string name="settings_video_title">Qualité vidéo</string>
     <string name="settings_section_diagnostics">Journal HAL &amp; Crashs</string>
     <string name="settings_hal_audit_title">Relancer l\'audit HAL &amp; Lens</string>
-    <string name="settings_hal_audit_subtitle">Réinspecter les IDs 0..15 et écrire dans CAMERA/LOG</string>
+    <string name="settings_hal_audit_subtitle">Réinspecter les IDs 0..15 et écrire dans le journal</string>
     <string name="settings_hal_storage_grant_title">Autoriser /sdcard/CAMERA/LOG</string>
-    <string name="settings_hal_storage_grant_subtitle">Actuellement en repli Documents/CAMERA/LOG</string>
+    <string name="settings_hal_storage_grant_subtitle">Repli actif sans permission spéciale · Export disponible</string>
     <string name="settings_hal_storage_active_title">Écriture directe active</string>
+    <string name="settings_hal_export_title">Exporter le journal (.txt)</string>
+    <string name="settings_hal_export_subtitle">Enregistrer partout (y compris /sdcard/CAMERA/LOG)</string>
+    <string name="settings_hal_share_title">Partager le journal HAL</string>
+    <string name="settings_hal_share_subtitle">Envoyer les logs complets des capteurs et erreurs</string>
 
     <!-- Capture Feedback -->
     <string name="capture_saving_108mp">Assemblage 108 MP…</string>

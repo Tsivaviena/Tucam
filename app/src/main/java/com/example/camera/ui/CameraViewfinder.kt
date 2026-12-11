@@ -143,21 +143,38 @@ fun CameraViewfinder(
         val snapH = (tv.height / 2).coerceIn(240, 960)
         switchSnapshotBitmap = runCatching { tv.getBitmap(snapW, snapH) }.getOrNull()
       }
+      // Hard failsafe: never keep a frozen still snapshot covering the live TextureView
+      delay(1600L)
+      switchSnapshotBitmap = null
+      latestOnFrameRendered()
     } else if (switchSnapshotBitmap != null) {
-      delay(220L)
+      delay(140L)
       switchSnapshotBitmap = null
     }
   }
 
   LaunchedEffect(Unit) {
+    var switchingHoldMs = 0L
     while (true) {
-      delay(2000L)
-      if (latestIsBusy || latestIsLensSwitching) {
+      delay(1200L)
+      if (latestIsBusy) {
         lastFrameTickMs = System.currentTimeMillis()
+        switchingHoldMs = 0L
         continue
       }
+      if (latestIsLensSwitching) {
+        switchingHoldMs += 1200L
+        if (switchingHoldMs < 3600L) {
+          continue
+        }
+        switchingHoldMs = 0L
+        switchSnapshotBitmap = null
+        latestOnStreamStalled()
+        continue
+      }
+      switchingHoldMs = 0L
       val lastTick = lastFrameTickMs
-      if (lastTick > 0L && System.currentTimeMillis() - lastTick > 4200L) {
+      if (lastTick > 0L && System.currentTimeMillis() - lastTick > 4000L) {
         lastFrameTickMs = System.currentTimeMillis()
         latestOnStreamStalled()
       }
@@ -310,13 +327,15 @@ fun CameraViewfinder(
 
               override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                 lastFrameTickMs = 0L
+                switchSnapshotBitmap = null
                 onSurfaceDestroyed()
                 return true
               }
 
               override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
                 lastFrameTickMs = System.currentTimeMillis()
-                if (latestIsLensSwitching) {
+                if (latestIsLensSwitching || switchSnapshotBitmap != null) {
+                  switchSnapshotBitmap = null
                   latestOnFrameRendered()
                 }
               }

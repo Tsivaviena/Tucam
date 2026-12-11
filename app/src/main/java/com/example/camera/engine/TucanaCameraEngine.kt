@@ -57,12 +57,14 @@ class TucanaCameraEngine(
   private val onLensSwitching: (Boolean) -> Unit,
   private val onPortraitMaskUpdated: (LivePortraitMask?) -> Unit,
   private val onFaceSubjectUpdated: (Pair<Float, Float>?, Pair<Float, Float>?) -> Unit,
+  private val onSensorFallback: (String, TucanaLens, Float) -> Unit = { _, _, _ -> },
   private val onError: (String?) -> Unit,
 ) {
   companion object {
     private const val TAG = "TucanaCameraEngine"
-    private const val CLOSE_WATCHDOG_MS = 1800L
-    private const val FIRST_FRAME_WATCHDOG_MS = 1600L
+    private const val CLOSE_WATCHDOG_MS = 1600L
+    private const val FIRST_FRAME_WATCHDOG_MS = 1800L
+    private const val STILL_CAPTURE_WATCHDOG_MS = 6500L
     private const val BURST_TIMEOUT_MS = 2200L
     private const val MAX_RECOVERY_ATTEMPTS = 4
     private const val OPMODE_QCFA = 0x8009
@@ -104,6 +106,7 @@ class TucanaCameraEngine(
   private var pendingOpenGen: Long = 0L
   private var closeWatchdogRunnable: Runnable? = null
   private var firstFrameWatchdogRunnable: Runnable? = null
+  private var captureWatchdogRunnable: Runnable? = null
   private var recoveryRunnable: Runnable? = null
 
   private var captureSession: CameraCaptureSession? = null
@@ -240,10 +243,7 @@ class TucanaCameraEngine(
       } else if (activeId != "0" && activeId != "1") {
         // Active auxiliary sensor has open session yet stopped producing frames -> fall back cleanly
         Log.w(TAG, "Auxiliary sensor $activeId stalled in live stream; failing over cleanly")
-        HalLogInspector.logError(TAG, "Auxiliary sensor $activeId stalled in live stream (no frame) -> fallback")
-        CameraCharacteristicsHelper.markCameraBlocked(activeId)
-        val fallbackId = if (activeId == "5" && currentZoomRatio >= 2.0f && !CameraCharacteristicsHelper.isCameraBlocked("2")) "2" else "0"
-        reopenCameraLocked(fallbackId)
+        performAuxFallbackLocked(activeId, "live stream stalled (no frame)")
       } else {
         Log.w(TAG, "Main sensor stream stalled; resetting surface and session")
         HalLogInspector.logEvent("WATCHDOG", "Main sensor $activeId stream stalled -> recreating session")
@@ -485,6 +485,7 @@ class TucanaCameraEngine(
         }
 
         applyCaptureFlashMode(builder)
+        scheduleStillCaptureWatchdogLocked()
 
         session.capture(
           builder.build(),
@@ -499,10 +500,32 @@ class TucanaCameraEngine(
                 tryFlushPendingRaw(chars)
               }
             }
+
+            override fun onCaptureFailed(
+              session: CameraCaptureSession,
+              request: CaptureRequest,
+              failure: android.hardware.camera2.CaptureFailure,
+            ) {
+              cancelStillCaptureWatchdogLocked()
+              HalLogInspector.logError(
+                TAG,
+                "onCaptureFailed id=${currentCameraId ?: "?"} mode=$currentMode reason=${failure.reason}",
+              )
+              if (is108Mp && highRes108Tier < 2) {
+                highRes108Tier = 2
+                onError(null)
+                onStatusMessage("108 MP HAL refusé → Streaming Kotlin")
+                createCaptureSessionLocked()
+              } else {
+                onStatusMessage(null)
+                onError("Échec de capture (HAL ${failure.reason})")
+              }
+            }
           },
           cameraHandler,
         )
       }.onFailure { err ->
+        cancelStillCaptureWatchdogLocked()
         Log.e(TAG, "Capture failed", err)
         HalLogInspector.logError(TAG, "capturePhoto failed on id=${currentCameraId ?: "?"} mode=$currentMode", err)
         onStatusMessage(null)
@@ -943,18 +966,14 @@ class TucanaCameraEngine(
               error == CameraDevice.StateCallback.ERROR_CAMERA_DEVICE
 
             if (targetId != "0" && targetId != "1" && !isTransientResourceError) {
-              CameraCharacteristicsHelper.markCameraBlocked(targetId)
-              onStatusMessage("Capteur $targetId indisponible → Principal (ID 0)")
-              scheduleDelayedRecoveryLocked("0", 400L)
+              performAuxFallbackLocked(targetId, "CameraDevice.onError($error)")
             } else if (mainRecoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
               mainRecoveryAttempts += 1
               val delayMs = (450L * mainRecoveryAttempts).coerceAtMost(1800L)
               Log.w(TAG, "Recovering camera $targetId from error=$error (attempt $mainRecoveryAttempts)")
               scheduleDelayedRecoveryLocked(targetId, delayMs)
             } else if (targetId != "0" && targetId != "1") {
-              onLensSwitching(false)
-              onStatusMessage("Repli vers capteur principal (ID 0)")
-              scheduleDelayedRecoveryLocked("0", 450L)
+              performAuxFallbackLocked(targetId, "CameraDevice.onError($error) after $mainRecoveryAttempts retries")
             } else {
               onLensSwitching(false)
               onError("Erreur Camera2 ($error) sur le capteur $targetId")
@@ -975,14 +994,40 @@ class TucanaCameraEngine(
         mainRecoveryAttempts += 1
         scheduleDelayedRecoveryLocked(targetId, 500L)
       } else if (targetId != "0" && targetId != "1") {
-        CameraCharacteristicsHelper.markCameraBlocked(targetId)
-        onStatusMessage("Capteur $targetId refusé → Principal (ID 0)")
-        reopenCameraLocked("0")
+        performAuxFallbackLocked(targetId, "openCamera exception reason=$reasonCode")
       } else {
         onLensSwitching(false)
         onError("Impossible d'ouvrir la caméra $targetId : ${err.localizedMessage ?: "Permission refusée"}")
       }
     }
+  }
+
+  private fun performAuxFallbackLocked(failedId: String, reason: String) {
+    CameraCharacteristicsHelper.markCameraBlocked(failedId)
+    val fallbackId = when {
+      failedId == "5" && currentZoomRatio >= 2.0f && !CameraCharacteristicsHelper.isCameraBlocked("2") -> "2"
+      else -> "0"
+    }
+    val fallbackLens = if (fallbackId == "2") TucanaLens.TELE_2X else TucanaLens.MAIN
+    val adjustedZoom = when {
+      failedId == "5" -> currentZoomRatio.coerceAtLeast(5.0f)
+      failedId == "2" -> currentZoomRatio.coerceAtLeast(2.0f)
+      else -> 1.0f
+    }
+    HalLogInspector.logError(
+      TAG,
+      "FAILOVER id=$failedId ($reason) -> fallbackId=$fallbackId lens=${fallbackLens.shortLabel} zoom=${adjustedZoom}x",
+    )
+    onLensSwitching(false)
+    onStatusMessage(
+      when (failedId) {
+        "5" -> "5x hybride (capteur 5 bloqué HAL → ID $fallbackId)"
+        "2" -> "2x numérique (capteur 2 indisponible)"
+        else -> "Capteur $failedId indisponible → ID $fallbackId"
+      }
+    )
+    onSensorFallback(failedId, fallbackLens, adjustedZoom)
+    reopenCameraLocked(fallbackId)
   }
 
   private fun scheduleDelayedRecoveryLocked(targetId: String, delayMs: Long) {
@@ -1001,7 +1046,7 @@ class TucanaCameraEngine(
     val r = Runnable {
       if (isClosing.get() || isAppPaused || expectedGen != openGeneration.get()) return@Runnable
       if (closingCameraDevice != null || openingCameraId != null) {
-        Log.w(TAG, "Emergency close watchdog (1.8s) expired; clearing stale close/open handle")
+        Log.w(TAG, "Emergency close watchdog expired; clearing stale close/open handle")
         closingCameraDevice = null
         openingCameraId = null
       }
@@ -1020,19 +1065,39 @@ class TucanaCameraEngine(
       HalLogInspector.logFirstFrame(activeId, FIRST_FRAME_WATCHDOG_MS, timedOut = true)
 
       if (activeId != "0" && activeId != "1") {
-        Log.w(TAG, "Sensor $activeId timed out before delivering first frame (1.5s); seamless failover")
-        CameraCharacteristicsHelper.markCameraBlocked(activeId)
-        val fallbackId = when {
-          activeId == "5" && currentZoomRatio >= 1.9f && !CameraCharacteristicsHelper.isCameraBlocked("2") -> "2"
-          else -> "0"
-        }
-        reopenCameraLocked(fallbackId)
+        Log.w(TAG, "Sensor $activeId timed out before delivering first frame; seamless failover")
+        performAuxFallbackLocked(activeId, "first-frame timeout after ${FIRST_FRAME_WATCHDOG_MS}ms")
       } else {
         onLensSwitching(false)
       }
     }
     firstFrameWatchdogRunnable = r
     cameraHandler.postDelayed(r, FIRST_FRAME_WATCHDOG_MS)
+  }
+
+  private fun scheduleStillCaptureWatchdogLocked() {
+    cancelStillCaptureWatchdogLocked()
+    val sGen = sessionGeneration.get()
+    val r = Runnable {
+      if (isClosing.get() || isAppPaused || sGen != sessionGeneration.get()) return@Runnable
+      HalLogInspector.logError(TAG, "Still capture watchdog timeout on id=${currentCameraId ?: "?"} mode=$currentMode tier108=$highRes108Tier")
+      if (is108Mp && highRes108Tier < 2) {
+        highRes108Tier = 2
+        onError(null)
+        onStatusMessage("108 MP HAL bloqué → Streaming Kotlin")
+        createCaptureSessionLocked()
+      } else {
+        onStatusMessage(null)
+        onError("Capture expirée — réessayez")
+      }
+    }
+    captureWatchdogRunnable = r
+    cameraHandler.postDelayed(r, STILL_CAPTURE_WATCHDOG_MS)
+  }
+
+  private fun cancelStillCaptureWatchdogLocked() {
+    captureWatchdogRunnable?.let { cameraHandler.removeCallbacks(it) }
+    captureWatchdogRunnable = null
   }
 
   private fun cancelFirstFrameWatchdogLocked() {
@@ -1053,6 +1118,7 @@ class TucanaCameraEngine(
   private fun cancelTimersLocked() {
     cancelCloseWatchdogLocked()
     cancelFirstFrameWatchdogLocked()
+    cancelStillCaptureWatchdogLocked()
     cancelBurstTimerLocked()
     recoveryRunnable?.let { cameraHandler.removeCallbacks(it) }
     recoveryRunnable = null
@@ -1147,6 +1213,7 @@ class TucanaCameraEngine(
     val superResSnap = isSuperResBurstSession
 
     sReader.setOnImageAvailableListener({ reader ->
+      cancelStillCaptureWatchdogLocked()
       val ratioSnap = currentRatio
       val screenAspectSnap = fullScreenAspect
       val modeSnap = currentMode
@@ -1338,9 +1405,7 @@ class TucanaCameraEngine(
         )
         createCaptureSessionLocked()
       } else if (activeId != "0" && activeId != "1") {
-        CameraCharacteristicsHelper.markCameraBlocked(activeId)
-        onStatusMessage("Capteur $activeId refusé → Principal (ID 0)")
-        reopenCameraLocked("0")
+        performAuxFallbackLocked(activeId, "createCaptureSession failed")
       } else {
         onLensSwitching(false)
         onError("Configuration de session impossible (capteur $activeId)")
@@ -1501,6 +1566,7 @@ class TucanaCameraEngine(
     chars: CameraCharacteristics,
     isStillCapture: Boolean,
   ) {
+    val isAuxSensor = currentCameraId in setOf("2", "3", "4", "5")
     // Activate OIS whenever supported (crucial for crisp 5x OV08A10 & 1x S5KHMX stability)
     val oisModes = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
     if (oisModes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
@@ -1510,14 +1576,9 @@ class TucanaCameraEngine(
       )
     }
 
-    if (currentCameraId == "6") {
-      XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.SMOOTH_TRANSITION_ENABLED, 1)
-    }
-
     val effectiveZoom = when {
       currentMode == CameraMode.PRO || currentMode == CameraMode.MP_108 || is108Mp -> 1.0f
       currentMode == CameraMode.MACRO || currentLens == TucanaLens.MACRO -> 1.0f
-      currentCameraId == "6" -> currentZoomRatio.coerceAtLeast(1.0f)
       currentCameraId == "5" -> (currentZoomRatio / 5.0f).coerceAtLeast(1.0f)
       currentCameraId == "2" -> (currentZoomRatio / 2.0f).coerceAtLeast(1.0f)
       currentCameraId == "3" -> (currentZoomRatio / 0.6f).coerceAtLeast(1.0f)
@@ -1530,12 +1591,14 @@ class TucanaCameraEngine(
       null
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRange != null) {
+    // Physical auxiliary sensors (2/3/4/5) on CamX Android 16 ROMs are far more reliable with SCALER_CROP_REGION
+    // than CONTROL_ZOOM_RATIO (especially on OV08A10 ID 5 where CONTROL_ZOOM_RATIO can stall preview).
+    if (!isAuxSensor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRange != null) {
       builder.set(
         CaptureRequest.CONTROL_ZOOM_RATIO,
         effectiveZoom.coerceIn(zoomRange.lower, zoomRange.upper),
       )
-    } else {
+    } else if (effectiveZoom > 1.01f) {
       applyCropRegionZoom(builder, chars, effectiveZoom)
     }
 
@@ -1574,9 +1637,6 @@ class TucanaCameraEngine(
           )
         }
       }
-    } else {
-      XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.SUPER_RESOLUTION_ENABLED, 0)
-      XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.MFNR_ENABLED, 0)
     }
 
     if (currentMode == CameraMode.PORTRAIT) {
@@ -1593,48 +1653,51 @@ class TucanaCameraEngine(
       }
     }
 
-    XiaomiVendorTags.setByte(
-      builder,
-      chars,
-      XiaomiVendorTags.SUPERNIGHT_ENABLED,
-      if (currentMode == CameraMode.NIGHT) 1 else 0,
-    )
-    XiaomiVendorTags.setByte(
-      builder,
-      chars,
-      XiaomiVendorTags.BOKEH_ENABLED,
-      if (currentMode == CameraMode.PORTRAIT) 1 else 0,
-    )
-    XiaomiVendorTags.setByte(
-      builder,
-      chars,
-      XiaomiVendorTags.SUPERPORTRAIT_ENABLED,
-      if (currentMode == CameraMode.PORTRAIT) 1 else 0,
-    )
-    XiaomiVendorTags.setByte(
-      builder,
-      chars,
-      XiaomiVendorTags.MACRO_MODE_ENABLED,
-      if (currentMode == CameraMode.MACRO || currentLens == TucanaLens.MACRO) 1 else 0,
-    )
-    val disableHdrForStability = currentMode == CameraMode.MACRO ||
-      currentLens == TucanaLens.MACRO ||
-      is108Mp ||
-      (!isStillCapture && (currentCameraId == "5" || currentCameraId == "2")) ||
-      (currentCameraId == "5" && isZoomWheelDragging)
-    val effectiveHdr = if (disableHdrForStability) HdrMode.OFF else currentHdr
-    when (effectiveHdr) {
-      HdrMode.AUTO -> {
-        XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_ENABLED, 1)
-        XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_CHECKER_ENABLED, 1)
-      }
-      HdrMode.ON -> {
-        XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_ENABLED, 1)
-        XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_CHECKER_ENABLED, 0)
-      }
-      HdrMode.OFF -> {
-        XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_ENABLED, 0)
-        XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_CHECKER_ENABLED, 0)
+    // Keep auxiliary sensor preview requests pure standard Camera2 without Xiaomi private preview vendor tags
+    if (!isAuxSensor || isStillCapture) {
+      XiaomiVendorTags.setByte(
+        builder,
+        chars,
+        XiaomiVendorTags.SUPERNIGHT_ENABLED,
+        if (currentMode == CameraMode.NIGHT) 1 else 0,
+      )
+      XiaomiVendorTags.setByte(
+        builder,
+        chars,
+        XiaomiVendorTags.BOKEH_ENABLED,
+        if (currentMode == CameraMode.PORTRAIT) 1 else 0,
+      )
+      XiaomiVendorTags.setByte(
+        builder,
+        chars,
+        XiaomiVendorTags.SUPERPORTRAIT_ENABLED,
+        if (currentMode == CameraMode.PORTRAIT) 1 else 0,
+      )
+      XiaomiVendorTags.setByte(
+        builder,
+        chars,
+        XiaomiVendorTags.MACRO_MODE_ENABLED,
+        if (currentMode == CameraMode.MACRO || currentLens == TucanaLens.MACRO) 1 else 0,
+      )
+      val disableHdrForStability = currentMode == CameraMode.MACRO ||
+        currentLens == TucanaLens.MACRO ||
+        is108Mp ||
+        (!isStillCapture && isAuxSensor) ||
+        (currentCameraId == "5" && isZoomWheelDragging)
+      val effectiveHdr = if (disableHdrForStability) HdrMode.OFF else currentHdr
+      when (effectiveHdr) {
+        HdrMode.AUTO -> {
+          XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_ENABLED, 1)
+          XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_CHECKER_ENABLED, 1)
+        }
+        HdrMode.ON -> {
+          XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_ENABLED, 1)
+          XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_CHECKER_ENABLED, 0)
+        }
+        HdrMode.OFF -> {
+          XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_ENABLED, 0)
+          XiaomiVendorTags.setByte(builder, chars, XiaomiVendorTags.HDR_CHECKER_ENABLED, 0)
+        }
       }
     }
 

@@ -38,6 +38,7 @@ data class HalLogStatus(
   val isMirrorFallback: Boolean = false,
   val discoveredIdsSummary: String = "En attente…",
   val lastAuditTime: String? = null,
+  val previewSnippet: String = "",
 )
 
 data class LiveCameraSnapshot(
@@ -53,7 +54,7 @@ data class LiveCameraSnapshot(
 object HalLogInspector {
   private const val TAG = "HalLogInspector"
   private const val RELATIVE_SUBDIR = "CAMERA/LOG"
-  private const val MAX_RING_LINES = 160
+  private const val MAX_RING_LINES = 180
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "TucamHalLogWriter").apply { isDaemon = true }
@@ -79,6 +80,9 @@ object HalLogInspector {
 
   @Volatile
   private var mirrorMediaStoreUri: Uri? = null
+
+  @Volatile
+  private var mirrorDirectoryLabel: String = "Download/CAMERA/LOG"
 
   @Volatile
   private var previousCrashHandler: Thread.UncaughtExceptionHandler? = null
@@ -110,6 +114,29 @@ object HalLogInspector {
         "Tucam v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Pure Kotlin Baseline · pkg=${app.packageName}",
       )
     }
+  }
+
+  fun getFullLogText(): String = synchronized(fullBuffer) {
+    fullBuffer.toString()
+  }
+
+  fun getSuggestedExportFileName(): String = sessionFileName.replace(".log", ".txt")
+
+  fun exportLogToUri(context: Context, uri: Uri): Boolean {
+    val content = getFullLogText().ifBlank {
+      synchronized(ringBuffer) { ringBuffer.joinToString("\n") }
+    }
+    return runCatching {
+      val resolver = context.contentResolver
+      val out = runCatching { resolver.openOutputStream(uri, "w") }.getOrNull()
+        ?: resolver.openOutputStream(uri)
+        ?: return false
+      out.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+      logEvent("EXPORT", "Log exported to SAF uri=$uri (${content.length} chars)")
+      true
+    }.onFailure { err ->
+      logError("EXPORT", "Failed to export log to $uri", err)
+    }.getOrDefault(false)
   }
 
   fun refreshStorageTarget() {
@@ -505,10 +532,13 @@ object HalLogInspector {
   private fun enqueueLine(tag: String, message: String) {
     val line = "${lineTimeFmt.format(Date())} [$tag] $message"
     Log.d(TAG, line)
+    val snippet: String
     synchronized(ringBuffer) {
       if (ringBuffer.size >= MAX_RING_LINES) ringBuffer.removeFirst()
       ringBuffer.addLast(line)
+      snippet = ringBuffer.takeLast(10).joinToString("\n")
     }
+    _status.update { it.copy(previewSnippet = snippet) }
     if (!initialized.get()) {
       synchronized(fullBuffer) {
         if (fullBuffer.length < 512_000) fullBuffer.appendLine(line)
@@ -522,10 +552,13 @@ object HalLogInspector {
 
   private fun appendLineLocked(tag: String, message: String) {
     val line = "${lineTimeFmt.format(Date())} [$tag] $message"
+    val snippet: String
     synchronized(ringBuffer) {
       if (ringBuffer.size >= MAX_RING_LINES) ringBuffer.removeFirst()
       ringBuffer.addLast(line)
+      snippet = ringBuffer.takeLast(10).joinToString("\n")
     }
+    _status.update { it.copy(previewSnippet = snippet) }
     writeRawTextLocked("$line\n")
   }
 
@@ -554,9 +587,11 @@ object HalLogInspector {
     if (uri != null && ctx != null) {
       val snapshotText = synchronized(fullBuffer) { fullBuffer.toString() }
       runCatching {
-        ctx.contentResolver.openOutputStream(uri, "wt")?.use { os ->
-          os.write(snapshotText.toByteArray(Charsets.UTF_8))
-        }
+        val os = runCatching { ctx.contentResolver.openOutputStream(uri, "w") }.getOrNull()
+          ?: ctx.contentResolver.openOutputStream(uri)
+        os?.use { it.write(snapshotText.toByteArray(Charsets.UTF_8)) }
+      }.onFailure { err ->
+        Log.w(TAG, "MediaStore mirror write failed ($uri): ${err.message}")
       }
     }
   }
@@ -568,7 +603,7 @@ object HalLogInspector {
 
     val ctx = appContext
     if (ctx != null) {
-      // Attempt direct write to /sdcard/CAMERA/LOG first, else app external dir + MediaStore Documents/CAMERA/LOG
+      // Attempt direct write to /sdcard/CAMERA/LOG first, else app external dir + MediaStore Download/CAMERA/LOG
       val directCrashFile = resolveDirectCrashFile(ctx, crashFileName)
       if (directCrashFile != null) {
         runCatching {
@@ -603,17 +638,43 @@ object HalLogInspector {
     return null
   }
 
+  private fun insertMediaStoreLogUri(context: Context, fileName: String): Pair<Uri, String>? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    val resolver = context.contentResolver
+
+    // Primary zero-permission target on Android 10–16: Download/CAMERA/LOG
+    val downloadValues = ContentValues().apply {
+      put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+      put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+      put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$RELATIVE_SUBDIR")
+    }
+    val dlUri = runCatching {
+      resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, downloadValues)
+    }.getOrNull()
+    if (dlUri != null) {
+      return dlUri to "Download/$RELATIVE_SUBDIR"
+    }
+
+    // Secondary fallback: Documents/CAMERA/LOG
+    val docValues = ContentValues().apply {
+      put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+      put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+      put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/$RELATIVE_SUBDIR")
+    }
+    val docUri = runCatching {
+      resolver.insert(MediaStore.Files.getContentUri("external"), docValues)
+    }.getOrNull()
+    return docUri?.let { it to "Documents/$RELATIVE_SUBDIR" }
+  }
+
   private fun writeCrashMirrorToMediaStore(context: Context, fileName: String, content: String) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val inserted = insertMediaStoreLogUri(context, fileName) ?: return
+    val uri = inserted.first
     runCatching {
       val resolver = context.contentResolver
-      val values = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-        put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/$RELATIVE_SUBDIR")
-      }
-      val uri = resolver.insert(MediaStore.Files.getContentUri("external"), values) ?: return
-      resolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+      val os = runCatching { resolver.openOutputStream(uri, "w") }.getOrNull()
+        ?: resolver.openOutputStream(uri)
+      os?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
     }
   }
 
@@ -625,7 +686,7 @@ object HalLogInspector {
       val switchedToPublic = directLogFile?.absolutePath != target.absolutePath
       directLogFile = target
       mirrorMediaStoreUri = null
-      if ((replayHistory || switchedToPublic)) {
+      if (replayHistory || switchedToPublic) {
         val history = synchronized(fullBuffer) { fullBuffer.toString() }
         if (history.isNotEmpty() && (!target.exists() || target.length() == 0L)) {
           runCatching { FileWriter(target, false).use { it.write(history) } }
@@ -642,26 +703,38 @@ object HalLogInspector {
       return
     }
 
-    // Fallback when MANAGE_EXTERNAL_STORAGE isn't granted yet: MediaStore Documents/CAMERA/LOG + app-external
+    // Fallback when /sdcard/CAMERA/LOG isn't writable directly: app-external + MediaStore Download/CAMERA/LOG
     val extDir = context.getExternalFilesDir(null)?.let { File(it, RELATIVE_SUBDIR) }
     if (extDir != null && ensureWritableDir(extDir)) {
-      directLogFile = File(extDir, sessionFileName)
+      val target = File(extDir, sessionFileName)
+      val changed = directLogFile?.absolutePath != target.absolutePath
+      directLogFile = target
+      if (changed) {
+        val history = synchronized(fullBuffer) { fullBuffer.toString() }
+        if (history.isNotEmpty() && (!target.exists() || target.length() == 0L)) {
+          runCatching { FileWriter(target, false).use { it.write(history) } }
+        }
+      }
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mirrorMediaStoreUri == null) {
-      runCatching {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-          put(MediaStore.MediaColumns.DISPLAY_NAME, sessionFileName)
-          put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-          put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/$RELATIVE_SUBDIR")
+      val inserted = insertMediaStoreLogUri(context, sessionFileName)
+      if (inserted != null) {
+        mirrorMediaStoreUri = inserted.first
+        mirrorDirectoryLabel = inserted.second
+        val history = synchronized(fullBuffer) { fullBuffer.toString() }
+        if (history.isNotEmpty()) {
+          runCatching {
+            val os = runCatching { context.contentResolver.openOutputStream(inserted.first, "w") }.getOrNull()
+              ?: context.contentResolver.openOutputStream(inserted.first)
+            os?.use { it.write(history.toByteArray(Charsets.UTF_8)) }
+          }
         }
-        mirrorMediaStoreUri = resolver.insert(MediaStore.Files.getContentUri("external"), values)
       }
     }
     _status.update {
       it.copy(
         activeDirectory = if (mirrorMediaStoreUri != null) {
-          "Documents/CAMERA/LOG"
+          mirrorDirectoryLabel
         } else {
           extDir?.absolutePath ?: "/sdcard/CAMERA/LOG"
         },

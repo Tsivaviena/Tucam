@@ -2,7 +2,6 @@ package com.example.camera.vendor
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
-import android.os.Build
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 
@@ -48,9 +47,18 @@ object XiaomiVendorTags {
   private val supportedKeysPerCharacteristics = ConcurrentHashMap<Int, Map<String, CaptureRequest.Key<*>>>()
   private val rejectedTagNames = ConcurrentHashMap.newKeySet<String>()
 
-  private fun isXiaomiVendorHal(): Boolean =
-    Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true) ||
-      Build.DEVICE.equals("tucana", ignoreCase = true)
+  private fun advertisedKeys(characteristics: CameraCharacteristics?): Map<String, CaptureRequest.Key<*>> {
+    if (characteristics == null) return emptyMap()
+    return supportedKeysPerCharacteristics.getOrPut(System.identityHashCode(characteristics)) {
+      runCatching { characteristics.availableCaptureRequestKeys.associateBy { it.name } }
+        .getOrDefault(emptyMap())
+    }
+  }
+
+  fun isSupported(characteristics: CameraCharacteristics?, keyName: String): Boolean {
+    if (characteristics == null || rejectedTagNames.contains(keyName)) return false
+    return advertisedKeys(characteristics).containsKey(keyName)
+  }
 
   @Suppress("UNCHECKED_CAST")
   fun setByte(
@@ -60,15 +68,7 @@ object XiaomiVendorTags {
     value: Byte,
   ): Boolean {
     if (characteristics == null || rejectedTagNames.contains(keyName)) return false
-    val keyMap = supportedKeysPerCharacteristics.getOrPut(System.identityHashCode(characteristics)) {
-      characteristics.availableCaptureRequestKeys.associateBy { it.name }
-    }
-    val key = (keyMap[keyName] as? CaptureRequest.Key<Byte>)
-      ?: if (isXiaomiVendorHal()) {
-        runCatching { CaptureRequest.Key(keyName, Byte::class.javaObjectType) }.getOrNull()
-      } else {
-        null
-      }
+    val key = advertisedKeys(characteristics)[keyName] as? CaptureRequest.Key<Byte>
       ?: return false
 
     return try {
@@ -89,15 +89,7 @@ object XiaomiVendorTags {
     value: Int,
   ): Boolean {
     if (characteristics == null || rejectedTagNames.contains(keyName)) return false
-    val keyMap = supportedKeysPerCharacteristics.getOrPut(System.identityHashCode(characteristics)) {
-      characteristics.availableCaptureRequestKeys.associateBy { it.name }
-    }
-    val key = (keyMap[keyName] as? CaptureRequest.Key<Int>)
-      ?: if (isXiaomiVendorHal()) {
-        runCatching { CaptureRequest.Key(keyName, Int::class.javaObjectType) }.getOrNull()
-      } else {
-        null
-      }
+    val key = advertisedKeys(characteristics)[keyName] as? CaptureRequest.Key<Int>
       ?: return false
 
     return try {

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Layers
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
@@ -59,10 +61,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.camera.model.AppThemeMode
 import com.example.camera.model.CameraUiState
@@ -126,6 +130,8 @@ fun SettingsSheet(
   onSelectProFormat: (ProOutputFormat) -> Unit,
   onSelectVideoQuality: (VideoQualityOption) -> Unit,
   onRunHalAudit: () -> Unit,
+  onExportHalLog: () -> Unit,
+  onShareHalLog: () -> Unit,
   onRequestAllFilesAccess: () -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -179,7 +185,7 @@ fun SettingsSheet(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(
-              text = stringResource(R.string.settings_subtitle),
+              text = "${stringResource(R.string.settings_subtitle)} v${BuildConfig.VERSION_NAME}",
               style = MaterialTheme.typography.labelMedium,
               color = palette.secondaryInk,
             )
@@ -436,6 +442,64 @@ fun SettingsSheet(
           onClick = onRunHalAudit,
           modifier = Modifier.testTag("settings_rerun_hal_audit"),
         )
+
+        HorizontalDivider(
+          modifier = Modifier.padding(start = 60.dp, end = 16.dp),
+          thickness = 0.7.dp,
+          color = palette.hairline,
+        )
+
+        GroupedActionRow(
+          icon = Icons.Outlined.Download,
+          title = stringResource(R.string.settings_hal_export_title),
+          subtitle = stringResource(R.string.settings_hal_export_subtitle),
+          trailingBadge = "Exporter",
+          trailingIcon = null,
+          isPositive = true,
+          palette = palette,
+          onClick = onExportHalLog,
+          modifier = Modifier.testTag("settings_export_hal_log"),
+        )
+
+        HorizontalDivider(
+          modifier = Modifier.padding(start = 60.dp, end = 16.dp),
+          thickness = 0.7.dp,
+          color = palette.hairline,
+        )
+
+        GroupedActionRow(
+          icon = Icons.Outlined.Share,
+          title = stringResource(R.string.settings_hal_share_title),
+          subtitle = stringResource(R.string.settings_hal_share_subtitle),
+          trailingBadge = "Partager",
+          trailingIcon = null,
+          isPositive = false,
+          palette = palette,
+          onClick = onShareHalLog,
+          modifier = Modifier.testTag("settings_share_hal_log"),
+        )
+
+        if (logStatus.previewSnippet.isNotBlank()) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(start = 16.dp, end = 16.dp, bottom = 14.dp, top = 4.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(palette.controlWell)
+              .padding(12.dp)
+              .testTag("settings_hal_live_preview"),
+          ) {
+            Text(
+              text = logStatus.previewSnippet,
+              style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+              ),
+              color = palette.secondaryInk,
+            )
+          }
+        }
       }
 
       Spacer(modifier = Modifier.height(28.dp))

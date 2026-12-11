@@ -72,6 +72,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.camera.diagnostics.HalLogInspector
 import com.example.camera.engine.CameraCharacteristicsHelper
 import com.example.camera.model.CameraMode
 import com.example.camera.model.TucanaLens
@@ -82,6 +83,7 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.OpticalGray
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SubtleBorder
+import kotlinx.coroutines.launch
 
 @Composable
 fun CameraScreen(
@@ -116,6 +118,20 @@ fun CameraScreen(
     hasAudioPermission = results[Manifest.permission.RECORD_AUDIO] == true ||
       ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
       PackageManager.PERMISSION_GRANTED
+  }
+
+  val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+  val exportLogLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("text/plain")
+  ) { uri ->
+    if (uri != null) {
+      val ok = HalLogInspector.exportLogToUri(context, uri)
+      coroutineScope.launch {
+        snackbarHostState.showSnackbar(
+          if (ok) "Journal HAL exporté avec succès" else "Échec de l'export du journal"
+        )
+      }
+    }
   }
 
   LaunchedEffect(Unit) {
@@ -327,6 +343,21 @@ fun CameraScreen(
             onSelectProFormat = viewModel::setProOutputFormat,
             onSelectVideoQuality = viewModel::setVideoQuality,
             onRunHalAudit = viewModel::runHalAuditNow,
+            onExportHalLog = {
+              exportLogLauncher.launch(HalLogInspector.getSuggestedExportFileName())
+            },
+            onShareHalLog = {
+              val fullLog = HalLogInspector.getFullLogText()
+                .ifBlank { uiState.halLogStatus.previewSnippet }
+              val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Tucam HAL & Lens Log")
+                putExtra(Intent.EXTRA_TEXT, fullLog)
+              }
+              runCatching {
+                context.startActivity(Intent.createChooser(sendIntent, "Partager le journal HAL"))
+              }
+            },
             onRequestAllFilesAccess = {
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val pkgIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {

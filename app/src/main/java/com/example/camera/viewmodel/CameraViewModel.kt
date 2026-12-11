@@ -106,6 +106,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         else it.copy(detectedFaceCenter = center, detectedFaceRadius = radius)
       }
     },
+    onSensorFallback = { _, fallbackLens, adjustedZoom ->
+      _uiState.update {
+        it.copy(
+          selectedLens = fallbackLens,
+          zoomRatio = adjustedZoom,
+          isLensSwitching = false,
+          isCapturing = false,
+        )
+      }
+    },
     onError = { err ->
       _uiState.update { it.copy(cameraError = err, isCapturing = false, isLensSwitching = false) }
     },
@@ -158,6 +168,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun runHalAuditNow() {
+    CameraCharacteristicsHelper.clearBlockedCache()
     HalLogInspector.refreshStorageTarget()
     engine.triggerHalAudit("MANUAL_SETTINGS")
   }
@@ -212,18 +223,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       lastRearLens = lens
     }
 
-    // Always unblock a manually requested lens so the user can test & log its real HAL status
-    CameraCharacteristicsHelper.unblockCamera(lens.physicalId)
-
     val stateSnapshot = _uiState.value
     val caps = stateSnapshot.capabilities
     val idsKnown = caps.availableIds.isNotEmpty()
-    val physAvailable = !idsKnown || lens.physicalId in caps.availableIds
+    val blockedInSession = CameraCharacteristicsHelper.isCameraBlocked(lens.physicalId)
+    val physAvailable = (!idsKnown || lens.physicalId in caps.availableIds) && !blockedInSession
     val auxBlocked = !physAvailable && lens != TucanaLens.MAIN && lens != TucanaLens.SELFIE
 
     HalLogInspector.logEvent(
       "UI_LENS_TAP",
-      "user tapped ${lens.shortLabel} (physId=${lens.physicalId}, physAvailable=$physAvailable, knownIds=${caps.availableIds})",
+      "user tapped ${lens.shortLabel} (physId=${lens.physicalId}, physAvailable=$physAvailable, blocked=$blockedInSession, knownIds=${caps.availableIds})",
     )
 
     _uiState.update { state ->
@@ -237,23 +246,25 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       val targetZoom = if (nextMode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio
       val banner = when {
         auxBlocked && (lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X) ->
-          "Téléobjectif ${lens.shortLabel} non exposé → zoom numérique"
+          "Téléobjectif ${lens.shortLabel} indisponible HAL → zoom hybride"
         auxBlocked ->
-          "Capteur ${lens.shortLabel} absent de cameraIdList (voir /sdcard/CAMERA/LOG)"
+          "Capteur ${lens.shortLabel} indisponible (voir journal HAL)"
         else -> null
+      }
+      val resolvedUiLens = when {
+        auxBlocked && lens == TucanaLens.TELE_5X && !CameraCharacteristicsHelper.isCameraBlocked("2") &&
+          (!idsKnown || "2" in caps.availableIds) -> TucanaLens.TELE_2X
+        auxBlocked -> TucanaLens.MAIN
+        else -> lens
+      }
+      val resolvedUiZoom = when {
+        auxBlocked && (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO) -> 1.0f
+        else -> targetZoom
       }
       state.copy(
         mode = nextMode,
-        selectedLens = if (auxBlocked && (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO)) {
-          TucanaLens.MAIN
-        } else {
-          lens
-        },
-        zoomRatio = if (auxBlocked && (lens == TucanaLens.ULTRA_WIDE || lens == TucanaLens.MACRO)) {
-          1.0f
-        } else {
-          targetZoom
-        },
+        selectedLens = resolvedUiLens,
+        zoomRatio = resolvedUiZoom,
         is108MpEnabled = next108,
         isZoomWheelOpen = false,
         exposureCompensationSteps = 0,
@@ -262,10 +273,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
     if (!physAvailable) {
       viewModelScope.launch {
-        delay(2200L)
+        delay(2600L)
         _uiState.update { s ->
-          if (s.statusBanner?.contains("absent") == true ||
-            s.statusBanner?.contains("numérique") == true
+          if (s.statusBanner?.contains("indisponible") == true ||
+            s.statusBanner?.contains("hybride") == true
           ) {
             s.copy(statusBanner = null)
           } else {

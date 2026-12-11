@@ -182,4 +182,39 @@ class ExampleRobolectricTest {
     assertEquals("1", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PORTRAIT, TucanaLens.SELFIE))
     assertFalse("6" in CameraCharacteristicsHelper.discoverReachableIds(cm))
   }
+
+  @Test
+  fun `xiaomi vendor tags never report unsupported keys as supported`() {
+    val chars = org.robolectric.shadows.ShadowCameraCharacteristics.newCameraCharacteristics()
+    assertFalse(
+      com.example.camera.vendor.XiaomiVendorTags.isSupported(
+        chars,
+        com.example.camera.vendor.XiaomiVendorTags.HDR_ENABLED,
+      )
+    )
+    assertFalse(
+      com.example.camera.vendor.XiaomiVendorTags.isSupported(
+        chars,
+        com.example.camera.vendor.XiaomiVendorTags.SUPERNIGHT_ENABLED,
+      )
+    )
+  }
+
+  @Test
+  fun `hal log inspector updates live preview snippet and exports text to temp uri`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    HalLogInspector.init(context)
+    HalLogInspector.logEvent("VERIFY_5X", "Probe sensor 5 clean request")
+    val snippet = HalLogInspector.status.value.previewSnippet
+    assertTrue(snippet.contains("Probe sensor 5 clean request"))
+
+    val exportFile = java.io.File(context.cacheDir, "test_export_hal.txt")
+    val exportUri = android.net.Uri.fromFile(exportFile)
+    val ok = HalLogInspector.exportLogToUri(context, exportUri)
+    assertTrue(ok)
+    assertTrue(exportFile.exists())
+    val exportedText = exportFile.readText()
+    assertTrue(exportedText.contains("Probe sensor 5 clean request"))
+    exportFile.delete()
+  }
 }
