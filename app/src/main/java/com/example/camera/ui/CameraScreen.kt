@@ -315,11 +315,7 @@ fun CameraScreen(
             )
           }
 
-          if (!uiState.isRecording &&
-            uiState.selectedLens != TucanaLens.SELFIE &&
-            uiState.mode != CameraMode.MP_108 &&
-            uiState.mode != CameraMode.MACRO
-          ) {
+          if (!uiState.isRecording && uiState.mode != CameraMode.MP_108) {
             LensSelectorAndDial(
               mode = uiState.mode,
               selectedLens = uiState.selectedLens,

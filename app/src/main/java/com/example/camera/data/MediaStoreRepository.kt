@@ -475,7 +475,13 @@ class MediaStoreRepository(private val context: Context) {
     if (strength <= 0.25f) return uprightBitmap
 
     return runCatching {
-      val stillMask = segmentationProcessor?.segmentStillBitmap(uprightBitmap)
+      val stillMask = segmentationProcessor?.segmentStillBitmap(
+        uprightBitmap = uprightBitmap,
+        subjectCenterX = config.subjectCenterX,
+        subjectCenterY = config.subjectCenterY,
+        subjectRadiusX = config.subjectRadiusX,
+        subjectRadiusY = config.subjectRadiusY,
+      )
       val maskW: Int
       val maskH: Int
       val maskFloats: FloatArray

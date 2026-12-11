@@ -1008,13 +1008,26 @@ class TucanaCameraEngine(
 
   private fun performAuxFallbackLocked(failedId: String, reason: String) {
     CameraCharacteristicsHelper.markCameraBlocked(failedId)
+    val available = CameraCharacteristicsHelper.discoverReachableIds(cameraManager)
+    if (failedId == "11" && CameraCharacteristicsHelper.shouldGuardStandalone5x(cameraManager, available)) {
+      CameraCharacteristicsHelper.markCameraBlocked("5")
+      HalLogInspector.recordSensorStatus("5", "GUARDED_NO_XIAOMI_SAT")
+      HalLogInspector.logEvent(
+        "HAL_GUARD",
+        "Guarding standalone ID 5 (OV08A10) after SAT ID 11 failure — routing 5x safely via ID 2 (S5K2L7 2.5x hybrid) to protect camerahalserver",
+      )
+    }
     mainRecoveryAttempts = 0
     val is5xId = failedId == "5" || failedId == "11"
     val fallbackId = when {
-      is5xId && currentZoomRatio >= 2.0f && !CameraCharacteristicsHelper.isCameraBlocked("2") -> "2"
+      is5xId && !CameraCharacteristicsHelper.isCameraBlocked("2") -> "2"
       else -> "0"
     }
-    val fallbackLens = if (fallbackId == "2") TucanaLens.TELE_2X else TucanaLens.MAIN
+    val fallbackLens = when {
+      is5xId && fallbackId == "2" -> TucanaLens.TELE_5X
+      fallbackId == "2" -> TucanaLens.TELE_2X
+      else -> TucanaLens.MAIN
+    }
     val adjustedZoom = when {
       is5xId -> currentZoomRatio.coerceAtLeast(5.0f)
       failedId == "2" -> currentZoomRatio.coerceAtLeast(2.0f)
@@ -1027,7 +1040,7 @@ class TucanaCameraEngine(
     onLensSwitching(false)
     onStatusMessage(
       when {
-        is5xId -> "5x hybride (capteur $failedId indisponible → ID $fallbackId)"
+        is5xId -> "5x hybride actif (ID $fallbackId sans gel HAL)"
         failedId == "2" -> "2x numérique (capteur 2 indisponible)"
         else -> "Capteur $failedId indisponible → ID $fallbackId"
       }

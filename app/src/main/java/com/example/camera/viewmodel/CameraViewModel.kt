@@ -227,38 +227,41 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val caps = stateSnapshot.capabilities
     val idsKnown = caps.availableIds.isNotEmpty()
     val blockedInSession = CameraCharacteristicsHelper.isCameraBlocked(lens.physicalId)
+    val has2xAvailable = (!idsKnown || "2" in caps.availableIds) && !CameraCharacteristicsHelper.isCameraBlocked("2")
     val physAvailable = when {
       lens == TucanaLens.TELE_5X ->
         ((!idsKnown || "11" in caps.availableIds) && !CameraCharacteristicsHelper.isCameraBlocked("11")) ||
           ((!idsKnown || "5" in caps.availableIds) && !CameraCharacteristicsHelper.isCameraBlocked("5"))
       else -> (!idsKnown || lens.physicalId in caps.availableIds) && !blockedInSession
     }
-    val auxBlocked = !physAvailable && lens != TucanaLens.MAIN && lens != TucanaLens.SELFIE
+    val uses5xHybrid = lens == TucanaLens.TELE_5X && !physAvailable && has2xAvailable
+    val auxBlocked = !physAvailable && !uses5xHybrid && lens != TucanaLens.MAIN && lens != TucanaLens.SELFIE
 
     HalLogInspector.logEvent(
       "UI_LENS_TAP",
-      "user tapped ${lens.shortLabel} (physId=${lens.physicalId}, physAvailable=$physAvailable, blocked=$blockedInSession, knownIds=${caps.availableIds})",
+      "user tapped ${lens.shortLabel} (physId=${lens.physicalId}, physAvailable=$physAvailable, uses5xHybrid=$uses5xHybrid, blocked=$blockedInSession, knownIds=${caps.availableIds})",
     )
 
     _uiState.update { state ->
       val nextMode = when {
         lens == TucanaLens.MACRO -> CameraMode.MACRO
-        state.mode == CameraMode.MACRO && lens != TucanaLens.SELFIE -> CameraMode.PHOTO
+        state.mode == CameraMode.MACRO -> CameraMode.PHOTO
         state.mode == CameraMode.MP_108 && lens != TucanaLens.MAIN -> CameraMode.PHOTO
         else -> state.mode
       }
       val next108 = nextMode == CameraMode.MP_108
       val targetZoom = if (nextMode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio
       val banner = when {
-        auxBlocked && (lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X) ->
+        uses5xHybrid ->
+          "5x hybride actif (téléobjectif 2x ID 2)"
+        auxBlocked && lens == TucanaLens.TELE_2X ->
           "Téléobjectif ${lens.shortLabel} indisponible HAL → zoom hybride"
         auxBlocked ->
           "Capteur ${lens.shortLabel} indisponible (voir journal HAL)"
         else -> null
       }
       val resolvedUiLens = when {
-        auxBlocked && lens == TucanaLens.TELE_5X && !CameraCharacteristicsHelper.isCameraBlocked("2") &&
-          (!idsKnown || "2" in caps.availableIds) -> TucanaLens.TELE_2X
+        uses5xHybrid -> TucanaLens.TELE_5X
         auxBlocked -> TucanaLens.MAIN
         else -> lens
       }
@@ -278,7 +281,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
     if (!physAvailable) {
       viewModelScope.launch {
-        delay(2600L)
+        delay(2400L)
         _uiState.update { s ->
           if (s.statusBanner?.contains("indisponible") == true ||
             s.statusBanner?.contains("hybride") == true
@@ -334,7 +337,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val idsKnown = ids.isNotEmpty()
     val hasUw = (!idsKnown || "3" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("3")
     val has2x = (!idsKnown || "2" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("2")
-    val has5x = ((!idsKnown || "11" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("11")) ||
+    val has5x = has2x ||
+      ((!idsKnown || "11" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("11")) ||
       ((!idsKnown || "5" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("5"))
 
     val nextLens = TucanaKotlinPipeline.selectPhysicalLensForZoom(

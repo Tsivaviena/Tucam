@@ -60,6 +60,24 @@ object CameraCharacteristicsHelper {
       .distinct()
   }
 
+  fun hasXiaomiVendorRequestKeys(cameraManager: CameraManager, id: String): Boolean {
+    return runCatching {
+      val chars = cameraManager.getCameraCharacteristics(id)
+      chars.availableCaptureRequestKeys.any { it.name.startsWith("xiaomi.", ignoreCase = true) }
+    }.getOrDefault(false)
+  }
+
+  /**
+   * On custom Android 16/17 AOSP ROMs that advertise logical SAT ID 11 while stripping
+   * proprietary Xiaomi CaptureRequest keys, opening standalone OV08A10 (ID 5) hangs
+   * camerahalserver with 0 preview frames and breaks ID 0 / ID 2 until HAL restarts.
+   */
+  fun shouldGuardStandalone5x(cameraManager: CameraManager, available: List<String>): Boolean {
+    val romAdvertisedLogicalSat = "11" in available || isCameraBlocked("11")
+    if (!romAdvertisedLogicalSat) return false
+    return !hasXiaomiVendorRequestKeys(cameraManager, "5")
+  }
+
   fun supportsSat50x(cameraManager: CameraManager, id: String): Boolean {
     return runCatching {
       val chars = cameraManager.getCameraCharacteristics(id)
@@ -74,16 +92,13 @@ object CameraCharacteristicsHelper {
   }
 
   /**
-   * Direct physical sensor routing calibrated against tucana HAL dumpsys:
-   * - ID 3 (IMX350): 0.6x ultra-wide
-   * - ID 0 (S5KHMX): 1x main, 108 MP, NIGHT, PRO 1x, Portrait 1x, safe fallback
-   * - ID 2 (S5K2L7): 2x tele & Portrait 2x
-   * - ID 11 (Logical 4-lens SAT, 1.0..50.0x) or ID 5 (OV08A10): 5x..50x periscope tele with OIS
-   * - ID 4 (OV02A10): Macro
-   * - ID 1 (S5KGD1): 32 MP Selfie
-   *
-   * Note: Standalone ID 5 can deadlock CamX disconnect on custom Android 16/17 ROMs, whereas
-   * logical SAT ID 11 owns all 4 rear sensors including OV08A10 (3264x2448) smoothly.
+   * Direct physical sensor routing calibrated against tucana HAL dumpsys (6 physical lenses):
+   * - ID 4 (OV02A10): 1/6 Rear Macro
+   * - ID 3 (IMX350): 2/6 Rear 0.6x ultra-wide
+   * - ID 0 (S5KHMX): 3/6 Rear 1x main, 108 MP, NIGHT, PRO 1x, Portrait 1x
+   * - ID 2 (S5K2L7): 4/6 Rear 2x tele & safe 5x..20x hybrid failover
+   * - ID 11 (Logical 4-lens SAT, 1..50x) or guarded ID 5 (OV08A10): 5/6 Rear 5x periscope tele
+   * - ID 1 (S5KGD1): 6/6 Front 32 MP Selfie
    */
   fun resolveTargetCameraId(
     cameraManager: CameraManager,
@@ -116,7 +131,7 @@ object CameraCharacteristicsHelper {
 
     if (lens == TucanaLens.TELE_5X) {
       if ("11" in available && supportsSat50x(cameraManager, "11")) return "11"
-      if ("5" in available) return "5"
+      if ("5" in available && !shouldGuardStandalone5x(cameraManager, available)) return "5"
       if ("2" in available) return "2"
       return findMainBackFallback(cameraManager, available)
     }
@@ -126,8 +141,8 @@ object CameraCharacteristicsHelper {
   }
 
   /**
-   * Exposes the unified bidirectional rear zoom range across physical sensors (0.6x..50x)
-   * so users can zoom continuously up AND down through 0.6x <-> 1x <-> 2x <-> 5x <-> 50x.
+   * Exposes the unified bidirectional rear zoom range across physical sensors (0.6x..20x/50x)
+   * so users can zoom continuously up AND down through 0.6x <-> 1x <-> 2x <-> 5x <-> max.
    */
   fun computeUiZoomBounds(
     activeCameraId: String,
@@ -138,13 +153,13 @@ object CameraCharacteristicsHelper {
     }
     val ids = capabilities.availableIds
     val hasUltraWide = "3" in ids && !isCameraBlocked("3")
-    val hasTele5x = ("5" in ids && !isCameraBlocked("5")) ||
-      ("11" in ids && !isCameraBlocked("11"))
+    val hasSat50x = "11" in ids && !isCameraBlocked("11")
+    val hasSafePhys5x = "5" in ids && !isCameraBlocked("5") && "11" !in ids && !isCameraBlocked("11")
     val hasTele2x = "2" in ids && !isCameraBlocked("2")
 
     val minZ = if (hasUltraWide) 0.6f else 1.0f
     val maxZ = when {
-      hasTele5x -> 50.0f
+      hasSat50x || hasSafePhys5x -> 50.0f
       hasTele2x -> 20.0f
       else -> capabilities.zoomRange.endInclusive.coerceAtLeast(10.0f)
     }

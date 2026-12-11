@@ -1,6 +1,7 @@
 package com.example.camera.diagnostics
 
 import android.annotation.SuppressLint
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -8,7 +9,6 @@ import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.media.MediaRecorder
 import android.net.Uri
@@ -28,6 +28,7 @@ import java.io.FileWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -35,7 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class HalLogStatus(
   val activeDirectory: String = "/sdcard/CAMERA/LOG",
-  val activeFileName: String = "",
+  val activeFileName: String = "tucam_diagnostics.log",
   val hasAllFilesAccess: Boolean = false,
   val hasTreeAccess: Boolean = false,
   val isMirrorFallback: Boolean = false,
@@ -57,7 +58,10 @@ data class LiveCameraSnapshot(
 object HalLogInspector {
   private const val TAG = "HalLogInspector"
   private const val RELATIVE_SUBDIR = "CAMERA/LOG"
-  private const val MAX_RING_LINES = 180
+  const val UNIFIED_LOG_FILE_NAME = "tucam_diagnostics.log"
+  private const val MAX_RING_LINES = 220
+  private const val MAX_DISK_TAIL_CHARS = 320_000
+  private const val MAX_BUFFER_CHARS = 650_000
   private const val PREFS_NAME = "tucam_log_prefs"
   private const val KEY_LOG_TREE_URI = "log_tree_uri"
   private const val KEY_STARTUP_STORAGE_DISMISSED = "startup_storage_prompt_dismissed"
@@ -68,18 +72,12 @@ object HalLogInspector {
 
   private val initialized = AtomicBoolean(false)
   private val crashHandlerInstalled = AtomicBoolean(false)
-  private val sessionStampFmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+  private val priorHistoryMerged = AtomicBoolean(false)
   private val lineTimeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
   private val fullTimeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
 
   @Volatile
   private var appContext: Context? = null
-
-  @Volatile
-  private var sessionStamp: String = sessionStampFmt.format(Date())
-
-  @Volatile
-  private var sessionFileName: String = "tucam_session_${sessionStamp}.log"
 
   @Volatile
   private var directLogFile: File? = null
@@ -103,8 +101,9 @@ object HalLogInspector {
   var liveSnapshot: LiveCameraSnapshot = LiveCameraSnapshot()
     private set
 
+  private val sensorRuntimeNotes = ConcurrentHashMap<String, String>()
   private val ringBuffer = ArrayDeque<String>(MAX_RING_LINES)
-  private val fullBuffer = StringBuilder(32 * 1024)
+  private val fullBuffer = StringBuilder(48 * 1024)
 
   private val _status = MutableStateFlow(HalLogStatus())
   val status: StateFlow<HalLogStatus> = _status.asStateFlow()
@@ -117,14 +116,23 @@ object HalLogInspector {
       refreshStorageTarget()
       return
     }
-    sessionStamp = sessionStampFmt.format(Date())
-    sessionFileName = "tucam_session_${sessionStamp}.log"
+
+    val header = buildString {
+      appendLine("")
+      appendLine("════════════════════════════════════════════════════════════════════════")
+      appendLine("SESSION START : ${fullTimeFmt.format(Date())} | Tucam v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+      appendLine("Runtime Mode  : Pure Kotlin (0 .so native libs) | pkg=${app.packageName}")
+      appendLine("════════════════════════════════════════════════════════════════════════")
+    }
+    synchronized(fullBuffer) {
+      fullBuffer.append(header)
+    }
 
     ioExecutor.execute {
-      resolveTargetFileLocked(app, replayHistory = false)
+      resolveTargetFileLocked(app, replayHistory = true)
       appendLineLocked(
         "INIT",
-        "Tucam v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Pure Kotlin Baseline · pkg=${app.packageName}",
+        "Unified log ready -> $UNIFIED_LOG_FILE_NAME | allFiles=${checkAllFilesAccess()} tree=${treeRootUri != null}",
       )
     }
   }
@@ -133,7 +141,7 @@ object HalLogInspector {
     fullBuffer.toString()
   }
 
-  fun getSuggestedExportFileName(): String = sessionFileName.replace(".log", ".txt")
+  fun getSuggestedExportFileName(): String = "tucam_diagnostics.txt"
 
   fun buildInitialCameraLogDocumentUri(): Uri =
     DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:CAMERA/LOG")
@@ -196,11 +204,12 @@ object HalLogInspector {
     }
     return runCatching {
       val resolver = context.contentResolver
-      val out = runCatching { resolver.openOutputStream(uri, "w") }.getOrNull()
+      val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
+        ?: runCatching { resolver.openOutputStream(uri, "w") }.getOrNull()
         ?: resolver.openOutputStream(uri)
         ?: return false
       out.use { it.write(content.toByteArray(Charsets.UTF_8)) }
-      logEvent("EXPORT", "Log exported to SAF uri=$uri (${content.length} chars)")
+      logEvent("EXPORT", "Unified diagnostics exported to uri=$uri (${content.length} chars)")
       true
     }.onFailure { err ->
       logError("EXPORT", "Failed to export log to $uri", err)
@@ -239,6 +248,10 @@ object HalLogInspector {
     liveSnapshot = transform(liveSnapshot)
   }
 
+  fun recordSensorStatus(cameraId: String, statusNote: String) {
+    sensorRuntimeNotes[cameraId] = "${lineTimeFmt.format(Date())} $statusNote"
+  }
+
   fun logEvent(tag: String, message: String) {
     enqueueLine(tag, message)
   }
@@ -267,11 +280,13 @@ object HalLogInspector {
 
   fun logCameraOpenAttempt(cameraId: String, isPrivApp: Boolean, generation: Long) {
     updateSnapshot { it.copy(activeCameraId = cameraId, isPrivApp = isPrivApp, sessionState = "OPENING_$cameraId") }
+    recordSensorStatus(cameraId, "OPENING")
     enqueueLine("CAM_OPEN", "openCamera(id=$cameraId) gen=$generation isPrivApp=$isPrivApp")
   }
 
   fun logCameraState(cameraId: String, state: String, detail: String = "") {
     updateSnapshot { it.copy(activeCameraId = cameraId, sessionState = state) }
+    recordSensorStatus(cameraId, state)
     val suffix = if (detail.isNotBlank()) " | $detail" else ""
     enqueueLine("CAM_STATE", "id=$cameraId state=$state$suffix")
   }
@@ -285,6 +300,7 @@ object HalLogInspector {
     detail: String = "",
   ) {
     val statusText = if (success) "OK" else "FAILED"
+    recordSensorStatus(cameraId, "SESSION_$statusText ($opModeLabel, ${elapsedMs}ms)")
     val suffix = if (detail.isNotBlank()) " | $detail" else ""
     enqueueLine(
       "SESSION",
@@ -293,6 +309,10 @@ object HalLogInspector {
   }
 
   fun logFirstFrame(cameraId: String, elapsedMs: Long, timedOut: Boolean) {
+    recordSensorStatus(
+      cameraId,
+      if (timedOut) "TIMEOUT_${elapsedMs}ms" else "STREAM_OK_${elapsedMs}ms",
+    )
     enqueueLine(
       "FIRST_FRAME",
       if (timedOut) {
@@ -342,8 +362,9 @@ object HalLogInspector {
 
   internal fun buildCrashReport(thread: Thread, throwable: Throwable): String {
     val snap = liveSnapshot
-    val recentLines = synchronized(ringBuffer) { ringBuffer.toList() }
+    val recentLines = synchronized(ringBuffer) { ringBuffer.toList().takeLast(60) }
     return buildString {
+      appendLine("")
       appendLine("========================================================================")
       appendLine("TUCAM FATAL CRASH REPORT")
       appendLine("Timestamp     : ${fullTimeFmt.format(Date())}")
@@ -354,6 +375,9 @@ object HalLogInspector {
       val tid = if (Build.VERSION.SDK_INT >= 36) thread.threadId() else thread.id
       appendLine("Thread        : ${thread.name} (id=$tid)")
       appendLine("Camera State  : id=${snap.activeCameraId ?: "none"} mode=${snap.mode} lens=${snap.lens} zoom=${snap.zoomRatio} 108MP=${snap.is108Mp} privApp=${snap.isPrivApp} session=${snap.sessionState}")
+      if (sensorRuntimeNotes.isNotEmpty()) {
+        appendLine("Sensor Health : ${sensorRuntimeNotes.entries.sortedBy { it.key.toIntOrNull() ?: 99 }.joinToString(" | ") { "${it.key}:${it.value}" }}")
+      }
       appendLine("------------------------------------------------------------------------")
       appendLine("STACK TRACE:")
       appendLine(Log.getStackTraceString(throwable))
@@ -379,16 +403,45 @@ object HalLogInspector {
     val candidatePool = (listedIds + (0..15).map { it.toString() }).distinct()
     val reachableIds = mutableListOf<String>()
     val unreachableNotes = mutableListOf<String>()
+    val topologyLines = mutableListOf<String>()
+    val discoveredDetails = StringBuilder()
+
+    for (id in candidatePool) {
+      try {
+        val chars = cameraManager.getCameraCharacteristics(id)
+        reachableIds += id
+        topologyLines += formatTopologyLine(id, id in listedIds, chars)
+        discoveredDetails.append(formatCameraCharacteristics(id, id in listedIds, chars))
+      } catch (cae: CameraAccessException) {
+        unreachableNotes += "ID $id -> CameraAccessException(reason=${cae.reason}: ${cae.message})"
+      } catch (iae: IllegalArgumentException) {
+        unreachableNotes += "ID $id -> IllegalArgumentException(${iae.message})"
+      } catch (t: Throwable) {
+        unreachableNotes += "ID $id -> ${t::class.java.simpleName}(${t.message})"
+      }
+    }
+
+    val storageState = _status.value
+    val nativeLibsCount = runCatching {
+      val dir = context?.applicationInfo?.nativeLibraryDir?.let { File(it) }
+      dir?.listFiles()?.count { it.name.endsWith(".so") } ?: 0
+    }.getOrDefault(0)
 
     val reportText = buildString {
       appendLine("")
-      appendLine("==================== TUCAM HAL & LENS AUDIT ($triggerReason) ====================")
+      appendLine("==================== TUCAM HAL & 6-LENS AUDIT ($triggerReason) ====================")
       appendLine("Timestamp         : ${fullTimeFmt.format(Date())}")
-      appendLine("Package / PrivApp : ${context?.packageName ?: "com.android.camera"} | isPrivApp=$isPrivApp")
-      appendLine("AllFilesAccess    : ${checkAllFilesAccess()}")
+      appendLine("Package / PrivApp : ${context?.packageName ?: "com.android.camera"} | isPrivApp=$isPrivApp | Native(.so)=$nativeLibsCount")
+      appendLine("Storage Target    : ${storageState.activeDirectory}/$UNIFIED_LOG_FILE_NAME (allFiles=${checkAllFilesAccess()}, safTree=${storageState.hasTreeAccess}, mirror=${storageState.isMirrorFallback})")
       appendLine("Device / ROM      : ${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL} (device=${Build.DEVICE}, board=${Build.BOARD})")
       appendLine("Android Build     : Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | ${Build.DISPLAY}")
       appendLine("Fingerprint       : ${Build.FINGERPRINT}")
+      appendLine("")
+      appendLine("--- TUCANA 6 PHYSICAL + LOGICAL SENSOR MAP ---")
+      topologyLines.forEach { appendLine("  $it") }
+      if (sensorRuntimeNotes.isNotEmpty()) {
+        appendLine("  Runtime Notes     : ${sensorRuntimeNotes.entries.sortedBy { it.key.toIntOrNull() ?: 99 }.joinToString(" | ") { "id${it.key}=${it.value}" }}")
+      }
       appendLine("")
       appendLine("--- SYSTEM PROPERTIES (CAMERA / HAL) ---")
       val propKeys = listOf(
@@ -409,23 +462,6 @@ object HalLogInspector {
       appendLine("")
       appendLine("--- CAMERA ID DISCOVERY ---")
       appendLine("  cameraIdList (official) : ${listedIds.joinToString(", ").ifEmpty { "<empty>" }}")
-      appendLine("  Probing IDs (0..15 + listed)...")
-
-      val discoveredDetails = StringBuilder()
-      for (id in candidatePool) {
-        try {
-          val chars = cameraManager.getCameraCharacteristics(id)
-          reachableIds += id
-          discoveredDetails.append(formatCameraCharacteristics(id, id in listedIds, chars))
-        } catch (cae: CameraAccessException) {
-          unreachableNotes += "ID $id -> CameraAccessException(reason=${cae.reason}: ${cae.message})"
-        } catch (iae: IllegalArgumentException) {
-          unreachableNotes += "ID $id -> IllegalArgumentException(${iae.message})"
-        } catch (t: Throwable) {
-          unreachableNotes += "ID $id -> ${t::class.java.simpleName}(${t.message})"
-        }
-      }
-
       appendLine("  Reachable IDs (${reachableIds.size})   : ${reachableIds.joinToString(", ").ifEmpty { "<none>" }}")
       if (unreachableNotes.isNotEmpty()) {
         appendLine("  Unreachable / Rejected probes:")
@@ -433,11 +469,50 @@ object HalLogInspector {
       }
       appendLine("")
       append(discoveredDetails)
-      appendLine("==================== END HAL & LENS AUDIT ====================")
+      appendLine("==================== END HAL & 6-LENS AUDIT ====================")
     }
 
-    val summary = "Listed=[${listedIds.joinToString(",")}] ProbeOK=[${reachableIds.joinToString(",")}]"
+    val physicalDetected = listOf("0", "1", "2", "3", "4", "5").count { it in reachableIds }
+    val summary = "${physicalDetected}/6 capteurs physiques (${reachableIds.size} IDs HAL)"
     return HalReportOutput(reportText, summary)
+  }
+
+  private fun formatTopologyLine(
+    id: String,
+    inOfficialList: Boolean,
+    chars: CameraCharacteristics,
+  ): String {
+    val facing = when (chars.get(CameraCharacteristics.LENS_FACING)) {
+      CameraCharacteristics.LENS_FACING_BACK -> "BACK"
+      CameraCharacteristics.LENS_FACING_FRONT -> "FRONT"
+      else -> "OTHER"
+    }
+    val pixelArr = chars.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+    val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+    val aperture = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()
+    val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toList().orEmpty()
+    val isLogical = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in caps
+    val hasRaw = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps
+    val physSubIds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      runCatching { chars.physicalCameraIds.sorted().joinToString("+") }.getOrDefault("")
+    } else {
+      ""
+    }
+    val hasXiaomiReq = runCatching {
+      chars.availableCaptureRequestKeys.any { it.name.startsWith("xiaomi.", ignoreCase = true) }
+    }.getOrDefault(false)
+    val role = when (id) {
+      "0" -> "PHYS 1/6 BACK MAIN (1x / 108MP)"
+      "1" -> "PHYS 6/6 FRONT SELFIE (32MP)"
+      "2" -> "PHYS 3/6 BACK TELE 2x"
+      "3" -> "PHYS 2/6 BACK UW 0.6x"
+      "4" -> "PHYS 4/6 BACK MACRO"
+      "5" -> "PHYS 5/6 BACK PERISCOPE 5x"
+      else -> if (isLogical) "LOGICAL MULTI[$physSubIds]" else "HAL VIRTUAL ($facing)"
+    }
+    val resStr = pixelArr?.let { "${it.width}x${it.height}" } ?: "?"
+    val optStr = String.format(Locale.US, "%.2fmm f/%.2f", focal ?: 0f, aperture ?: 0f)
+    return "ID ${id.padEnd(2)} | ${role.padEnd(30)} | $resStr | $optStr | RAW=$hasRaw XiaomiKeys=$hasXiaomiReq listed=$inOfficialList"
   }
 
   @Suppress("UNCHECKED_CAST")
@@ -520,7 +595,6 @@ object HalLogInspector {
       }
     }
 
-    // Vendor tags Xiaomi / QTI / Qualcomm
     val interestingCharKeys = runCatching { chars.keys }.getOrDefault(emptyList()).filter { k ->
       k.name.startsWith("xiaomi.") ||
         k.name.startsWith("com.xiaomi.") ||
@@ -608,9 +682,7 @@ object HalLogInspector {
     }
     _status.update { it.copy(previewSnippet = snippet) }
     if (!initialized.get()) {
-      synchronized(fullBuffer) {
-        if (fullBuffer.length < 512_000) fullBuffer.appendLine(line)
-      }
+      appendToFullBuffer(line + "\n")
       return
     }
     ioExecutor.execute {
@@ -635,12 +707,37 @@ object HalLogInspector {
     writeRawTextLocked(normalized)
   }
 
-  private fun writeRawTextLocked(text: String) {
+  private fun appendToFullBuffer(text: String) {
     synchronized(fullBuffer) {
-      if (fullBuffer.length < 750_000) {
-        fullBuffer.append(text)
+      fullBuffer.append(text)
+      if (fullBuffer.length > MAX_BUFFER_CHARS) {
+        val excess = fullBuffer.length - MAX_BUFFER_CHARS + 32_000
+        fullBuffer.delete(0, excess.coerceAtMost(fullBuffer.length))
+        fullBuffer.insert(0, "... [truncated older diagnostics] ...\n")
       }
     }
+  }
+
+  private fun prependPriorHistoryOnce(priorText: String) {
+    if (priorText.isBlank()) return
+    if (!priorHistoryMerged.compareAndSet(false, true)) return
+    val tail = if (priorText.length > MAX_DISK_TAIL_CHARS) {
+      "... [older entries trimmed] ...\n" + priorText.takeLast(MAX_DISK_TAIL_CHARS)
+    } else {
+      priorText
+    }
+    synchronized(fullBuffer) {
+      fullBuffer.insert(0, if (tail.endsWith("\n")) tail else "$tail\n")
+      if (fullBuffer.length > MAX_BUFFER_CHARS) {
+        val excess = fullBuffer.length - MAX_BUFFER_CHARS + 32_000
+        fullBuffer.delete(0, excess.coerceAtMost(fullBuffer.length))
+        fullBuffer.insert(0, "... [truncated older diagnostics] ...\n")
+      }
+    }
+  }
+
+  private fun writeRawTextLocked(text: String) {
+    appendToFullBuffer(text)
     val file = directLogFile
     if (file != null) {
       runCatching {
@@ -650,90 +747,116 @@ object HalLogInspector {
         Log.w(TAG, "Direct log write failed (${file.absolutePath}): ${err.message}")
       }
     }
+    val ctx = appContext ?: return
+    val snapshotText = getFullLogText()
+
     val treeDoc = treeSessionDocUri
-    val ctx = appContext
-    if (treeDoc != null && ctx != null) {
-      val snapshotText = synchronized(fullBuffer) { fullBuffer.toString() }
-      runCatching {
-        val os = runCatching { ctx.contentResolver.openOutputStream(treeDoc, "w") }.getOrNull()
-          ?: ctx.contentResolver.openOutputStream(treeDoc)
-        os?.use { it.write(snapshotText.toByteArray(Charsets.UTF_8)) }
-      }.onFailure { err ->
-        Log.w(TAG, "SAF tree write failed ($treeDoc): ${err.message}")
-      }
+    if (treeDoc != null) {
+      writeFullTextToUri(ctx, treeDoc, snapshotText)
     }
     val uri = mirrorMediaStoreUri
-    if (uri != null && ctx != null) {
-      val snapshotText = synchronized(fullBuffer) { fullBuffer.toString() }
-      runCatching {
-        val os = runCatching { ctx.contentResolver.openOutputStream(uri, "w") }.getOrNull()
-          ?: ctx.contentResolver.openOutputStream(uri)
-        os?.use { it.write(snapshotText.toByteArray(Charsets.UTF_8)) }
-      }.onFailure { err ->
-        Log.w(TAG, "MediaStore mirror write failed ($uri): ${err.message}")
-      }
+    if (uri != null) {
+      writeFullTextToUri(ctx, uri, snapshotText)
     }
   }
 
+  /**
+   * Writes fatal crash reports directly into the SINGLE unified `tucam_diagnostics.log`
+   * (no separate per-crash file) and flushes synchronously before handing off to OS handler.
+   */
   private fun writeCrashReportSync(thread: Thread, throwable: Throwable) {
-    val report = buildCrashReport(thread, throwable)
-    val crashStamp = sessionStampFmt.format(Date())
-    val crashFileName = "tucam_crash_${crashStamp}.log"
+    val report = "\n${buildCrashReport(thread, throwable)}\n"
+    appendToFullBuffer(report)
+    val snapshotText = getFullLogText()
 
     val ctx = appContext
     if (ctx != null) {
-      // Attempt direct write to /sdcard/CAMERA/LOG first, else SAF tree / app external dir + MediaStore
-      val directCrashFile = resolveDirectCrashFile(ctx, crashFileName)
-      if (directCrashFile != null) {
+      val existingDirect = directLogFile ?: resolveFallbackDirectFile(ctx)
+      if (existingDirect != null) {
         runCatching {
-          directCrashFile.parentFile?.mkdirs()
-          FileWriter(directCrashFile, false).use { it.write(report) }
+          existingDirect.parentFile?.mkdirs()
+          FileWriter(existingDirect, true).use { it.write(report) }
         }
       }
-      val savedTree = treeRootUri ?: loadSavedTreeUri(ctx)
-      if (savedTree != null) {
-        createFileInTree(ctx, savedTree, crashFileName)?.let { crashDocUri ->
-          runCatching {
-            val os = runCatching { ctx.contentResolver.openOutputStream(crashDocUri, "w") }.getOrNull()
-              ?: ctx.contentResolver.openOutputStream(crashDocUri)
-            os?.use { it.write(report.toByteArray(Charsets.UTF_8)) }
-          }
-        }
+      val treeDoc = treeSessionDocUri ?: run {
+        val savedTree = treeRootUri ?: loadSavedTreeUri(ctx)
+        savedTree?.let { findOrCreateFileInTree(ctx, it, UNIFIED_LOG_FILE_NAME) }
       }
-      writeCrashMirrorToMediaStore(ctx, crashFileName, report)
+      if (treeDoc != null) {
+        treeSessionDocUri = treeDoc
+        writeFullTextToUri(ctx, treeDoc, snapshotText)
+      }
+      val mirror = mirrorMediaStoreUri
+      if (mirror != null) {
+        writeFullTextToUri(ctx, mirror, snapshotText)
+      }
     }
 
     val latch = CountDownLatch(1)
     runCatching {
       ioExecutor.execute {
-        runCatching {
-          writeRawTextLocked("\n$report\n")
-        }
         latch.countDown()
       }
-      latch.await(900L, TimeUnit.MILLISECONDS)
+      latch.await(600L, TimeUnit.MILLISECONDS)
     }
   }
 
-  private fun resolveDirectCrashFile(context: Context, fileName: String): File? {
+  private fun writeFullTextToUri(context: Context, uri: Uri, content: String) {
+    runCatching {
+      val resolver = context.contentResolver
+      val os = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
+        ?: runCatching { resolver.openOutputStream(uri, "w") }.getOrNull()
+        ?: resolver.openOutputStream(uri)
+      os?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+    }.onFailure { err ->
+      Log.w(TAG, "URI log write failed ($uri): ${err.message}")
+    }
+  }
+
+  private fun readUriTail(context: Context, uri: Uri): String {
+    return runCatching {
+      context.contentResolver.openInputStream(uri)?.use { input ->
+        val raw = input.readBytes()
+        if (raw.isEmpty()) "" else String(raw, Charsets.UTF_8)
+      } ?: ""
+    }.getOrDefault("")
+  }
+
+  private fun resolveFallbackDirectFile(context: Context): File? {
     val publicDir = getPublicCameraLogDir()
     if (publicDir != null && ensureWritableDir(publicDir)) {
-      return File(publicDir, fileName)
+      return File(publicDir, UNIFIED_LOG_FILE_NAME)
     }
     val extDir = context.getExternalFilesDir(null)?.let { File(it, RELATIVE_SUBDIR) }
     if (extDir != null && ensureWritableDir(extDir)) {
-      return File(extDir, fileName)
+      return File(extDir, UNIFIED_LOG_FILE_NAME)
     }
     return null
   }
 
-  private fun insertMediaStoreLogUri(context: Context, fileName: String): Pair<Uri, String>? {
+  private fun findOrInsertMediaStoreLogUri(context: Context): Pair<Uri, String>? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
     val resolver = context.contentResolver
 
-    // Primary zero-permission target on Android 10–16: Download/CAMERA/LOG
+    // Reuse existing Download/CAMERA/LOG/tucam_diagnostics.log owned by Tucam so we stay single-file
+    runCatching {
+      val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+      resolver.query(
+        collection,
+        arrayOf(MediaStore.MediaColumns._ID),
+        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+        arrayOf(UNIFIED_LOG_FILE_NAME),
+        "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+      )?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          val id = cursor.getLong(0)
+          return ContentUris.withAppendedId(collection, id) to "Download/$RELATIVE_SUBDIR"
+        }
+      }
+    }
+
     val downloadValues = ContentValues().apply {
-      put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+      put(MediaStore.MediaColumns.DISPLAY_NAME, UNIFIED_LOG_FILE_NAME)
       put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
       put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$RELATIVE_SUBDIR")
     }
@@ -744,9 +867,8 @@ object HalLogInspector {
       return dlUri to "Download/$RELATIVE_SUBDIR"
     }
 
-    // Secondary fallback: Documents/CAMERA/LOG
     val docValues = ContentValues().apply {
-      put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+      put(MediaStore.MediaColumns.DISPLAY_NAME, UNIFIED_LOG_FILE_NAME)
       put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
       put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/$RELATIVE_SUBDIR")
     }
@@ -756,20 +878,30 @@ object HalLogInspector {
     return docUri?.let { it to "Documents/$RELATIVE_SUBDIR" }
   }
 
-  private fun writeCrashMirrorToMediaStore(context: Context, fileName: String, content: String) {
-    val inserted = insertMediaStoreLogUri(context, fileName) ?: return
-    val uri = inserted.first
-    runCatching {
-      val resolver = context.contentResolver
-      val os = runCatching { resolver.openOutputStream(uri, "w") }.getOrNull()
-        ?: resolver.openOutputStream(uri)
-      os?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
-    }
-  }
-
-  private fun createFileInTree(context: Context, treeUri: Uri, fileName: String): Uri? {
+  private fun findOrCreateFileInTree(context: Context, treeUri: Uri, fileName: String): Uri? {
     return runCatching {
       val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+      val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+      runCatching {
+        context.contentResolver.query(
+          childrenUri,
+          arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+          ),
+          null,
+          null,
+          null,
+        )?.use { cursor ->
+          while (cursor.moveToNext()) {
+            val docId = cursor.getString(0)
+            val displayName = cursor.getString(1)
+            if (displayName == fileName) {
+              return@runCatching DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            }
+          }
+        }
+      }
       val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
       DocumentsContract.createDocument(context.contentResolver, parentDocUri, "text/plain", fileName)
     }.getOrNull()
@@ -791,20 +923,24 @@ object HalLogInspector {
 
     val publicDir = getPublicCameraLogDir()
     if (publicDir != null && ensureWritableDir(publicDir)) {
-      val target = File(publicDir, sessionFileName)
+      val target = File(publicDir, UNIFIED_LOG_FILE_NAME)
       val switchedToPublic = directLogFile?.absolutePath != target.absolutePath
       directLogFile = target
       mirrorMediaStoreUri = null
+      if (!priorHistoryMerged.get() && target.exists() && target.length() > 0L) {
+        val tail = runCatching { target.readText(Charsets.UTF_8) }.getOrDefault("")
+        prependPriorHistoryOnce(tail)
+      }
       if (replayHistory || switchedToPublic) {
-        val history = synchronized(fullBuffer) { fullBuffer.toString() }
-        if (history.isNotEmpty() && (!target.exists() || target.length() == 0L)) {
-          runCatching { FileWriter(target, false).use { it.write(history) } }
+        val currentSessionText = getFullLogText()
+        if (currentSessionText.isNotEmpty() && (!target.exists() || target.length() == 0L)) {
+          runCatching { FileWriter(target, false).use { it.write(currentSessionText) } }
         }
       }
       _status.update {
         it.copy(
           activeDirectory = publicDir.absolutePath,
-          activeFileName = sessionFileName,
+          activeFileName = UNIFIED_LOG_FILE_NAME,
           hasAllFilesAccess = allFiles,
           hasTreeAccess = savedTree != null,
           isMirrorFallback = false,
@@ -813,30 +949,29 @@ object HalLogInspector {
       return
     }
 
-    // Secondary direct option: persisted SAF internal folder (works without All Files Access!)
     if (savedTree != null) {
       if (treeSessionDocUri == null) {
-        treeSessionDocUri = createFileInTree(context, savedTree, sessionFileName)
+        treeSessionDocUri = findOrCreateFileInTree(context, savedTree, UNIFIED_LOG_FILE_NAME)
       }
       val treeDoc = treeSessionDocUri
       if (treeDoc != null) {
         mirrorMediaStoreUri = null
-        val history = synchronized(fullBuffer) { fullBuffer.toString() }
-        if (history.isNotEmpty()) {
-          runCatching {
-            val os = runCatching { context.contentResolver.openOutputStream(treeDoc, "w") }.getOrNull()
-              ?: context.contentResolver.openOutputStream(treeDoc)
-            os?.use { it.write(history.toByteArray(Charsets.UTF_8)) }
-          }
+        if (!priorHistoryMerged.get()) {
+          val existing = readUriTail(context, treeDoc)
+          prependPriorHistoryOnce(existing)
+        }
+        val snapshot = getFullLogText()
+        if (snapshot.isNotEmpty()) {
+          writeFullTextToUri(context, treeDoc, snapshot)
         }
         val extDir = context.getExternalFilesDir(null)?.let { File(it, RELATIVE_SUBDIR) }
         if (extDir != null && ensureWritableDir(extDir)) {
-          directLogFile = File(extDir, sessionFileName)
+          directLogFile = File(extDir, UNIFIED_LOG_FILE_NAME)
         }
         _status.update {
           it.copy(
             activeDirectory = formatTreeDirectoryLabel(savedTree),
-            activeFileName = sessionFileName,
+            activeFileName = UNIFIED_LOG_FILE_NAME,
             hasAllFilesAccess = allFiles,
             hasTreeAccess = true,
             isMirrorFallback = false,
@@ -846,31 +981,34 @@ object HalLogInspector {
       }
     }
 
-    // Fallback when neither direct /sdcard/CAMERA/LOG nor SAF folder is granted yet
     val extDir = context.getExternalFilesDir(null)?.let { File(it, RELATIVE_SUBDIR) }
     if (extDir != null && ensureWritableDir(extDir)) {
-      val target = File(extDir, sessionFileName)
+      val target = File(extDir, UNIFIED_LOG_FILE_NAME)
       val changed = directLogFile?.absolutePath != target.absolutePath
       directLogFile = target
+      if (!priorHistoryMerged.get() && target.exists() && target.length() > 0L) {
+        val tail = runCatching { target.readText(Charsets.UTF_8) }.getOrDefault("")
+        prependPriorHistoryOnce(tail)
+      }
       if (changed) {
-        val history = synchronized(fullBuffer) { fullBuffer.toString() }
-        if (history.isNotEmpty() && (!target.exists() || target.length() == 0L)) {
-          runCatching { FileWriter(target, false).use { it.write(history) } }
+        val snapshot = getFullLogText()
+        if (snapshot.isNotEmpty() && (!target.exists() || target.length() == 0L)) {
+          runCatching { FileWriter(target, false).use { it.write(snapshot) } }
         }
       }
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mirrorMediaStoreUri == null) {
-      val inserted = insertMediaStoreLogUri(context, sessionFileName)
+      val inserted = findOrInsertMediaStoreLogUri(context)
       if (inserted != null) {
         mirrorMediaStoreUri = inserted.first
         mirrorDirectoryLabel = inserted.second
-        val history = synchronized(fullBuffer) { fullBuffer.toString() }
-        if (history.isNotEmpty()) {
-          runCatching {
-            val os = runCatching { context.contentResolver.openOutputStream(inserted.first, "w") }.getOrNull()
-              ?: context.contentResolver.openOutputStream(inserted.first)
-            os?.use { it.write(history.toByteArray(Charsets.UTF_8)) }
-          }
+        if (!priorHistoryMerged.get()) {
+          val existing = readUriTail(context, inserted.first)
+          prependPriorHistoryOnce(existing)
+        }
+        val snapshot = getFullLogText()
+        if (snapshot.isNotEmpty()) {
+          writeFullTextToUri(context, inserted.first, snapshot)
         }
       }
     }
@@ -881,7 +1019,7 @@ object HalLogInspector {
         } else {
           extDir?.absolutePath ?: "/sdcard/CAMERA/LOG"
         },
-        activeFileName = sessionFileName,
+        activeFileName = UNIFIED_LOG_FILE_NAME,
         hasAllFilesAccess = allFiles,
         hasTreeAccess = false,
         isMirrorFallback = true,

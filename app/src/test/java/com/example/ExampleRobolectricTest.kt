@@ -243,11 +243,13 @@ class ExampleRobolectricTest {
     CameraCharacteristicsHelper.clearBlockedCache()
     assertEquals("11", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
 
+    // Without Xiaomi vendor SAT keys on custom ROMs, blocking ID 11 must guard standalone ID 5
+    // and route safely to ID 2 (5x hybrid) to protect camerahalserver from wedging.
     CameraCharacteristicsHelper.markCameraBlocked("11")
-    assertEquals("5", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
-
-    CameraCharacteristicsHelper.markCameraBlocked("5")
     assertEquals("2", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
+
+    CameraCharacteristicsHelper.markCameraBlocked("2")
+    assertEquals("0", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
     CameraCharacteristicsHelper.clearBlockedCache()
   }
 
@@ -267,5 +269,33 @@ class ExampleRobolectricTest {
     } finally {
       org.robolectric.shadows.ShadowEnvironment.setExternalStorageState(android.os.Environment.MEDIA_MOUNTED)
     }
+  }
+
+  @Test
+  fun `pure kotlin portrait segmentation generates subject matte without native so libraries`() {
+    val bitmap = android.graphics.Bitmap.createBitmap(128, 128, android.graphics.Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(android.graphics.Color.rgb(40, 80, 120))
+    for (y in 36..92) {
+      for (x in 44..84) {
+        bitmap.setPixel(x, y, android.graphics.Color.rgb(218, 172, 148))
+      }
+    }
+    val processor = com.example.camera.portrait.PortraitSegmentationProcessor()
+    val mask = processor.segmentStillBitmap(bitmap)
+    processor.close()
+    bitmap.recycle()
+
+    assertNotNull(mask)
+    val m = mask!!
+    assertTrue(m.width >= 64 && m.height >= 64)
+    val centerConf = m.confidence[(m.height / 2) * m.width + (m.width / 2)]
+    val cornerConf = m.confidence[0]
+    assertTrue("Center foreground confidence ($centerConf) should exceed background corner ($cornerConf)", centerConf > cornerConf)
+  }
+
+  @Test
+  fun `hal log inspector uses single unified diagnostics file name`() {
+    assertEquals("tucam_diagnostics.log", HalLogInspector.UNIFIED_LOG_FILE_NAME)
+    assertEquals("tucam_diagnostics.txt", HalLogInspector.getSuggestedExportFileName())
   }
 }

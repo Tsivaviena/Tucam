@@ -1,0 +1,46 @@
+========================================================================
+TUCAM FATAL CRASH REPORT
+Timestamp     : 2026-12-11 21:23:43.499
+App Version   : 3.2 (code=320)
+Device        : Xiaomi Mi Note 10 (device=tucana, hw=qcom)
+Android       : 17 (SDK 37) · CP2A.260605.016
+Thread        : pool-9-thread-1 (id=455)
+Camera State  : id=0 mode=PORTRAIT lens=1x(id=0) zoom=1.0 108MP=false privApp=true session=OPENED
+------------------------------------------------------------------------
+STACK TRACE:
+java.lang.UnsatisfiedLinkError: No implementation found for boolean com.google.android.gms.internal.mlkit_vision_mediapipe.zzhk.zzb(android.content.Context, java.lang.String) (tried Java_com_google_android_gms_internal_mlkit_1vision_1mediapipe_zzhk_zzb and Java_com_google_android_gms_internal_mlkit_1vision_1mediapipe_zzhk_zzb__Landroid_content_Context_2Ljava_lang_String_2) - is the library loaded, e.g. System.loadLibrary?
+	at com.google.android.gms.internal.mlkit_vision_mediapipe.zzhk.zzb(Native Method)
+	at com.google.android.gms.internal.mlkit_vision_mediapipe.zzhk.zza(com.google.mlkit:mediapipe-internal@@17.0.0-beta10:2)
+	at com.google.mlkit.vision.mediapipe.zzg.zzd(com.google.mlkit:mediapipe-internal@@17.0.0-beta10:1)
+	at com.google.mlkit.vision.mediapipe.MediaPipeGraphRunner.load(com.google.mlkit:mediapipe-internal@@17.0.0-beta10:4)
+	at com.google.mlkit.vision.segmentation.internal.zzg.load(com.google.mlkit:segmentation-selfie@@16.0.0-beta6:11)
+	at com.google.mlkit.common.sdkinternal.ModelResource.zza(com.google.mlkit:common@@18.11.0:4)
+	at com.google.mlkit.common.sdkinternal.zzn.run(com.google.mlkit:common@@18.11.0:10)
+	at com.google.mlkit.common.sdkinternal.zzt.run(com.google.mlkit:common@@18.11.0:2)
+	at com.google.mlkit.common.sdkinternal.MlKitThreadPool.zze(com.google.mlkit:common@@18.11.0:4)
+	at com.google.mlkit.common.sdkinternal.MlKitThreadPool.zzc(com.google.mlkit:common@@18.11.0:1)
+	at com.google.mlkit.common.sdkinternal.zzi.run(com.google.mlkit:common@@18.11.0:2)
+	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+	at com.google.mlkit.common.sdkinternal.MlKitThreadPool.zzd(com.google.mlkit:common@@18.11.0:2)
+	at com.google.mlkit.common.sdkinternal.zzk.run(com.google.mlkit:common@@18.11.0:2)
+	at java.lang.Thread.run(Thread.java:1572)
+
+------------------------------------------------------------------------
+RECENT LIVE EVENTS (15):
+21:22:16.913 [SWITCH] mode=PHOTO lens=1x(id=0) zoom=1.00x -> targetId=0 (configure(prev=null))
+21:22:17.198 [INIT] Tucam v3.2 (320) · Pure Kotlin Baseline · pkg=com.android.camera
+21:22:17.670 [CAM_OPEN] openCamera(id=0) gen=1 isPrivApp=true
+21:22:17.733 [CAM_STATE] id=0 state=OPENED | openGen=1 currentGen=1
+21:22:18.270 [SESSION] id=0 opMode=REGULAR result=OK (400ms) surfaces=[Preview=1440x1080, Still=4032x3024:JPEG]
+21:22:18.784 [FIRST_FRAME] id=0 rendered first frame in 914ms
+21:22:20.915 [CAM_CLOSE_ASYNC] Async device close completed in 605ms
+21:22:20.918 [CAM_STATE] id=0 state=CLOSED
+21:23:37.525 [CAM_OPEN] openCamera(id=0) gen=3 isPrivApp=true
+21:23:37.545 [CAM_STATE] id=0 state=OPENED | openGen=3 currentGen=3
+21:23:37.616 [STORAGE_TREE] Persisted internal storage folder URI: content://com.android.externalstorage.documents/tree/primary%3ACAMERA
+21:23:37.735 [SESSION] id=0 opMode=REGULAR result=OK (186ms) surfaces=[Preview=1440x1080, Still=4032x3024:JPEG]
+21:23:38.146 [FIRST_FRAME] id=0 rendered first frame in 597ms
+21:23:42.520 [SESSION] id=0 opMode=REGULAR result=OK (446ms) surfaces=[Preview=1440x1080, Still=4032x3024:JPEG, PortraitSeg=320x240]
+21:23:43.285 [FIRST_FRAME] id=0 rendered first frame in 1211ms
+========================================================================

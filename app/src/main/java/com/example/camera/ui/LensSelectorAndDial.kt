@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,10 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +72,10 @@ import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+// Complete aligned 6-lens layout for Xiaomi Mi Note 10 (5 rear physical + 1 front selfie):
+// Rear: M (ID 4 Macro) · 0.6 (ID 3 UW) · 1 (ID 0 Main) · 2 (ID 2 Tele) · 5 (ID 11/5/2 Tele 5x) | Front (ID 1 Selfie)
 private val REAR_CAPSULE_LENSES = listOf(
+  TucanaLens.MACRO,
   TucanaLens.ULTRA_WIDE,
   TucanaLens.MAIN,
   TucanaLens.TELE_2X,
@@ -155,22 +161,24 @@ fun LensSelectorAndDial(
           base
         }
       }
-      .padding(horizontal = 6.dp, vertical = 2.dp)
+      .horizontalScroll(rememberScrollState())
+      .padding(horizontal = 5.dp, vertical = 2.dp)
       .testTag("lens_selector_capsule")
 
     Row(
       modifier = capsuleModifier,
-      horizontalArrangement = Arrangement.spacedBy(2.dp),
+      horizontalArrangement = Arrangement.spacedBy(0.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       REAR_CAPSULE_LENSES.forEach { lens ->
         val isActive = selectedLens == lens
-        val activeLabel = if (canUseZoomWheel) {
-          formatZoomLabel(zoomRatio)
-        } else {
-          lens.shortLabel
+        val activeLabel = when {
+          lens == TucanaLens.MACRO -> "M"
+          canUseZoomWheel -> formatZoomLabel(zoomRatio)
+          else -> lens.shortLabel
         }
         val inactiveLabel = when (lens) {
+          TucanaLens.MACRO -> "M"
           TucanaLens.ULTRA_WIDE -> "0.6"
           TucanaLens.MAIN -> "1"
           TucanaLens.TELE_2X -> "2"
@@ -197,7 +205,7 @@ fun LensSelectorAndDial(
         ) {
           Box(
             modifier = Modifier
-              .size(if (isActive) 40.dp else 36.dp)
+              .size(if (isActive) 38.dp else 34.dp)
               .clip(CircleShape)
               .background(if (isActive) Color(0xCC161820) else Color.Transparent)
               .then(
@@ -212,13 +220,57 @@ fun LensSelectorAndDial(
             Text(
               text = if (isActive) activeLabel else inactiveLabel,
               style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = if (isActive && activeLabel.length > 3) 10.sp else 12.sp,
+                fontSize = if (isActive && activeLabel.length > 3) 9.5.sp else 12.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
               ),
               maxLines = 1,
               color = if (isActive) LeicaAmber else PureWhite.copy(alpha = 0.85f),
             )
           }
+        }
+      }
+
+      Box(
+        modifier = Modifier
+          .padding(horizontal = 3.dp)
+          .width(1.dp)
+          .height(18.dp)
+          .background(SubtleBorder),
+      )
+
+      val isSelfieActive = selectedLens == TucanaLens.SELFIE
+      Box(
+        modifier = Modifier
+          .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+          .clip(CircleShape)
+          .clickable {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onSelectLens(TucanaLens.SELFIE)
+          }
+          .semantics { contentDescription = "Objectif Frontal Selfie" }
+          .testTag("lens_pill_${TucanaLens.SELFIE.physicalId}"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Box(
+          modifier = Modifier
+            .size(if (isSelfieActive) 38.dp else 34.dp)
+            .clip(CircleShape)
+            .background(if (isSelfieActive) Color(0xCC161820) else Color.Transparent)
+            .then(
+              if (isSelfieActive) {
+                Modifier.border(1.4.dp, LeicaAmber, CircleShape)
+              } else {
+                Modifier
+              }
+            ),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.Face,
+            contentDescription = null,
+            tint = if (isSelfieActive) LeicaAmber else PureWhite.copy(alpha = 0.85f),
+            modifier = Modifier.size(18.dp),
+          )
         }
       }
     }
