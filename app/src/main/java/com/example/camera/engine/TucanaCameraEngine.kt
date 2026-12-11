@@ -66,7 +66,7 @@ class TucanaCameraEngine(
     private const val FIRST_FRAME_WATCHDOG_MS = 1800L
     private const val STILL_CAPTURE_WATCHDOG_MS = 6500L
     private const val BURST_TIMEOUT_MS = 2200L
-    private const val MAX_RECOVERY_ATTEMPTS = 4
+    private const val MAX_RECOVERY_ATTEMPTS = 6
     private const val OPMODE_QCFA = 0x8009
     private const val SUPER_RES_BURST_FRAMES = 3
     private val IDENTITY_COLOR_MATRIX = ColorSpaceTransform(
@@ -85,6 +85,9 @@ class TucanaCameraEngine(
   private val analysisHandler = Handler(analysisThread.looper)
   private val sessionExecutor = Executors.newSingleThreadExecutor()
   private val ioExecutor = Executors.newSingleThreadExecutor()
+  private val closeExecutor = Executors.newCachedThreadPool { r ->
+    Thread(r, "TucamCloseWorker").apply { isDaemon = true }
+  }
   private val portraitProcessor = PortraitSegmentationProcessor()
 
   private val openGeneration = AtomicLong(0L)
@@ -840,6 +843,7 @@ class TucanaCameraEngine(
       analysisThread.quitSafely()
       sessionExecutor.shutdown()
       ioExecutor.shutdown()
+      closeExecutor.shutdown()
     }
   }
 
@@ -912,7 +916,7 @@ class TucanaCameraEngine(
             HalLogInspector.logCameraState(targetId, "OPENED", "openGen=$openGen currentGen=${openGeneration.get()}")
             if (openGen != openGeneration.get() || isClosing.get() || isAppPaused) {
               closingCameraDevice = camera
-              runCatching { camera.close() }
+              closeExecutor.execute { runCatching { camera.close() } }
               return
             }
             cameraDevice = camera
@@ -941,7 +945,7 @@ class TucanaCameraEngine(
             if (cameraDevice === camera) cameraDevice = null
             previewSurfaceOwnerId = null
             closingCameraDevice = camera
-            runCatching { camera.close() }
+            closeExecutor.execute { runCatching { camera.close() } }
             onLensSwitching(false)
             if (!isClosing.get() && !isAppPaused && previewSurfaceTexture != null &&
               openGen == openGeneration.get() && mainRecoveryAttempts < MAX_RECOVERY_ATTEMPTS
@@ -958,7 +962,7 @@ class TucanaCameraEngine(
             if (cameraDevice === camera) cameraDevice = null
             previewSurfaceOwnerId = null
             closingCameraDevice = camera
-            runCatching { camera.close() }
+            closeExecutor.execute { runCatching { camera.close() } }
             if (openGen != openGeneration.get() || isClosing.get() || isAppPaused) return
 
             val isTransientResourceError = error == CameraDevice.StateCallback.ERROR_CAMERA_IN_USE ||
@@ -1004,13 +1008,15 @@ class TucanaCameraEngine(
 
   private fun performAuxFallbackLocked(failedId: String, reason: String) {
     CameraCharacteristicsHelper.markCameraBlocked(failedId)
+    mainRecoveryAttempts = 0
+    val is5xId = failedId == "5" || failedId == "11"
     val fallbackId = when {
-      failedId == "5" && currentZoomRatio >= 2.0f && !CameraCharacteristicsHelper.isCameraBlocked("2") -> "2"
+      is5xId && currentZoomRatio >= 2.0f && !CameraCharacteristicsHelper.isCameraBlocked("2") -> "2"
       else -> "0"
     }
     val fallbackLens = if (fallbackId == "2") TucanaLens.TELE_2X else TucanaLens.MAIN
     val adjustedZoom = when {
-      failedId == "5" -> currentZoomRatio.coerceAtLeast(5.0f)
+      is5xId -> currentZoomRatio.coerceAtLeast(5.0f)
       failedId == "2" -> currentZoomRatio.coerceAtLeast(2.0f)
       else -> 1.0f
     }
@@ -1020,9 +1026,9 @@ class TucanaCameraEngine(
     )
     onLensSwitching(false)
     onStatusMessage(
-      when (failedId) {
-        "5" -> "5x hybride (capteur 5 bloqué HAL → ID $fallbackId)"
-        "2" -> "2x numérique (capteur 2 indisponible)"
+      when {
+        is5xId -> "5x hybride (capteur $failedId indisponible → ID $fallbackId)"
+        failedId == "2" -> "2x numérique (capteur 2 indisponible)"
         else -> "Capteur $failedId indisponible → ID $fallbackId"
       }
     )
@@ -1683,7 +1689,7 @@ class TucanaCameraEngine(
         currentLens == TucanaLens.MACRO ||
         is108Mp ||
         (!isStillCapture && isAuxSensor) ||
-        (currentCameraId == "5" && isZoomWheelDragging)
+        ((currentCameraId == "5" || currentCameraId == "11") && isZoomWheelDragging)
       val effectiveHdr = if (disableHdrForStability) HdrMode.OFF else currentHdr
       when (effectiveHdr) {
         HdrMode.AUTO -> {
@@ -1838,10 +1844,8 @@ class TucanaCameraEngine(
   private fun closeSessionOnlyLocked() {
     awaitingFirstFrame.set(false)
     cancelFirstFrameWatchdogLocked()
-    captureSession?.let { sess ->
-      runCatching { sess.stopRepeating() }
-      runCatching { sess.close() }
-    }
+    // Replacing session on the same CameraDevice via createCaptureSession() automatically closes
+    // the prior session without risking an async stopRepeating() race against the new session.
     captureSession = null
   }
 
@@ -1856,7 +1860,10 @@ class TucanaCameraEngine(
     mediaRecorder = null
     runCatching { pendingVideoPfd?.close() }
     pendingVideoPfd = null
-    closeSessionOnlyLocked()
+    awaitingFirstFrame.set(false)
+    cancelFirstFrameWatchdogLocked()
+    val sess = captureSession
+    captureSession = null
     previewSurfaceOwnerId = null
     val dev = cameraDevice
     cameraDevice = null
@@ -1864,7 +1871,23 @@ class TucanaCameraEngine(
       if (waitForOnClosed) {
         closingCameraDevice = dev
       }
-      runCatching { dev.close() }
+      closeExecutor.execute {
+        val t0 = System.currentTimeMillis()
+        if (sess != null) {
+          runCatching { sess.stopRepeating() }
+          runCatching { sess.close() }
+        }
+        runCatching { dev.close() }
+        val elapsed = System.currentTimeMillis() - t0
+        if (elapsed > 500L) {
+          HalLogInspector.logEvent("CAM_CLOSE_ASYNC", "Async device close completed in ${elapsed}ms")
+        }
+      }
+    } else if (sess != null) {
+      closeExecutor.execute {
+        runCatching { sess.stopRepeating() }
+        runCatching { sess.close() }
+      }
     }
     releaseReadersLocked()
   }

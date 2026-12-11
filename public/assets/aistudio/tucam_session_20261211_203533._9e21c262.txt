@@ -1,0 +1,819 @@
+20:35:33.962 [INIT] Tucam v3.2 (320) · Pure Kotlin Baseline · pkg=com.android.camera
+20:35:33.967 [SWITCH] mode=PHOTO lens=1x(id=0) zoom=1.00x -> targetId=0 (configure(prev=null))
+
+==================== TUCAM HAL & LENS AUDIT (STARTUP) ====================
+Timestamp         : 2026-12-11 20:35:34.340
+Package / PrivApp : com.android.camera | isPrivApp=true
+AllFilesAccess    : false
+Device / ROM      : Xiaomi Xiaomi Mi Note 10 (device=tucana, board=sm6150)
+Android Build     : Android 17 (API 37) | CP2A.260605.016
+Fingerprint       : Xiaomi/tucana/tucana:17/CP2A.260605.016/1792438068:user/test-keys
+
+--- SYSTEM PROPERTIES (CAMERA / HAL) ---
+  vendor.camera.aux.packagelist = com.android.camera
+  persist.vendor.camera.aux.packagelist = <empty>
+  vendor.camera.aux.packageblacklist = <empty>
+  persist.vendor.camera.privapp.list = com.android.camera
+  persist.vendor.camera.expose.aux = 1
+  persist.camera.expose.aux = <empty>
+  ro.product.device = tucana
+  ro.board.platform = sm6150
+  ro.boot.hardware = qcom
+  ro.build.version.security_patch = 2026-10-01
+
+--- CAMERA ID DISCOVERY ---
+  cameraIdList (official) : 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+  Probing IDs (0..15 + listed)...
+  Reachable IDs (15)   : 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+  Unreachable / Rejected probes:
+    - ID 15 -> IllegalArgumentException(getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 15: No such file or directory (-2))
+
+------------------------------------------------------------------------
+CAMERA ID 0 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 1 (inCameraIdList=true) | Facing=FRONT | Level=LEVEL_3 | Orient=270°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[3.85mm] aperture=[f/2.00] minFocusDist=0.0 OIS=[0]
+  Sensor Geometry   : pixelArray=3280x2464 activeArray=Rect(0, 0 - 3280, 2464) physMm=5.248x3.9424
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[72288, 359536416]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (JPEG)    : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960 (+10 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3280x2464
+  Streams (RAW10)   : 3280x2464
+  Streams (Video)   : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 2 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.16mm] aperture=[f/2.00] minFocusDist=3.3333333 OIS=[0]
+  Sensor Geometry   : pixelArray=4032x3024 activeArray=Rect(0, 0 - 4032, 3024) physMm=5.6448x4.2336
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 693279730]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 4032x3024
+  Streams (RAW10)   : 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 3 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, HIGH_SPEED_VIDEO, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[2.35mm] aperture=[f/2.20] minFocusDist=66.666664 OIS=[0]
+  Sensor Geometry   : pixelArray=5184x3880 activeArray=Rect(0, 0 - 5184, 3880) physMm=5.184x3.88
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[7394, 47669118000]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 5184x3880
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 5184x3880
+  Streams (RAW16)   : 5184x3880
+  Streams (RAW10)   : 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 4 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[1.94mm] aperture=[f/2.40] minFocusDist=50.0 OIS=[0]
+  Sensor Geometry   : pixelArray=1600x1200 activeArray=Rect(0, 0 - 1600, 1200) physMm=1.792x1.344
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 634099200]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Streams (JPEG)    : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240 (+1 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 1600x1200
+  Streams (RAW10)   : 1600x1200
+  Streams (Video)   : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 5 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.74mm] aperture=[f/2.00] minFocusDist=2.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=3264x2448 activeArray=Rect(0, 0 - 3264, 2448) physMm=3.290112x2.467584
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[45088, 369327080]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Streams (JPEG)    : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960, 1560x720 (+9 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3264x2448
+  Streams (RAW10)   : 3264x2448
+  Streams (Video)   : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 6 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 4032x3024
+  Streams (RAW10)   : 6016x4512, 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 7 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.16mm] aperture=[f/2.00] minFocusDist=3.3333333 OIS=[0]
+  Sensor Geometry   : pixelArray=4032x3024 activeArray=Rect(0, 0 - 4032, 3024) physMm=5.6448x4.2336
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 693279730]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 4032x3024
+  Streams (RAW10)   : 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 8 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880
+  Streams (RAW10)   : 6016x4512, 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 9 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 10 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880, 4032x3024
+  Streams (RAW10)   : 6016x4512, 5184x3880, 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 11 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880, 4032x3024, 3264x2448
+  Streams (RAW10)   : 6016x4512, 5184x3880, 4032x3024, 3264x2448
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 12 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 13 (inCameraIdList=true) | Facing=FRONT | Level=LEVEL_3 | Orient=270°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[3.85mm] aperture=[f/2.00] minFocusDist=0.0 OIS=[0]
+  Sensor Geometry   : pixelArray=3280x2464 activeArray=Rect(0, 0 - 3280, 2464) physMm=5.248x3.9424
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[72288, 359536416]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (JPEG)    : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960 (+10 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3280x2464
+  Streams (RAW10)   : 3280x2464
+  Streams (Video)   : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 14 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880
+  Streams (RAW10)   : 6016x4512, 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+==================== END HAL & LENS AUDIT ====================
+20:35:34.538 [CAM_OPEN] openCamera(id=0) gen=1 isPrivApp=true
+20:35:34.601 [CAM_STATE] id=0 state=OPENED | openGen=1 currentGen=1
+20:35:35.071 [SESSION] id=0 opMode=REGULAR result=OK (311ms) surfaces=[Preview=1440x1080, Still=4032x3024:JPEG]
+20:35:36.886 [FIRST_FRAME] id=0 TIMEOUT after 1800ms without frame
+20:35:48.378 [CAM_STATE] id=0 state=CLOSED
+20:36:24.387 [CAM_OPEN] openCamera(id=0) gen=3 isPrivApp=true
+20:36:24.424 [CAM_STATE] id=0 state=OPENED | openGen=3 currentGen=3
+20:36:24.588 [SESSION] id=0 opMode=REGULAR result=OK (159ms) surfaces=[Preview=1440x1080, Still=4032x3024:JPEG]
+20:36:26.391 [FIRST_FRAME] id=0 TIMEOUT after 1800ms without frame
+
+==================== TUCAM HAL & LENS AUDIT (MANUAL_SETTINGS) ====================
+Timestamp         : 2026-12-11 20:36:27.393
+Package / PrivApp : com.android.camera | isPrivApp=true
+AllFilesAccess    : false
+Device / ROM      : Xiaomi Xiaomi Mi Note 10 (device=tucana, board=sm6150)
+Android Build     : Android 17 (API 37) | CP2A.260605.016
+Fingerprint       : Xiaomi/tucana/tucana:17/CP2A.260605.016/1792438068:user/test-keys
+
+--- SYSTEM PROPERTIES (CAMERA / HAL) ---
+  vendor.camera.aux.packagelist = com.android.camera
+  persist.vendor.camera.aux.packagelist = <empty>
+  vendor.camera.aux.packageblacklist = <empty>
+  persist.vendor.camera.privapp.list = com.android.camera
+  persist.vendor.camera.expose.aux = 1
+  persist.camera.expose.aux = <empty>
+  ro.product.device = tucana
+  ro.board.platform = sm6150
+  ro.boot.hardware = qcom
+  ro.build.version.security_patch = 2026-10-01
+
+--- CAMERA ID DISCOVERY ---
+  cameraIdList (official) : 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+  Probing IDs (0..15 + listed)...
+  Reachable IDs (15)   : 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+  Unreachable / Rejected probes:
+    - ID 15 -> IllegalArgumentException(getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 15: No such file or directory (-2))
+
+------------------------------------------------------------------------
+CAMERA ID 0 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 1 (inCameraIdList=true) | Facing=FRONT | Level=LEVEL_3 | Orient=270°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[3.85mm] aperture=[f/2.00] minFocusDist=0.0 OIS=[0]
+  Sensor Geometry   : pixelArray=3280x2464 activeArray=Rect(0, 0 - 3280, 2464) physMm=5.248x3.9424
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[72288, 359536416]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (JPEG)    : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960 (+10 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3280x2464
+  Streams (RAW10)   : 3280x2464
+  Streams (Video)   : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 2 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.16mm] aperture=[f/2.00] minFocusDist=3.3333333 OIS=[0]
+  Sensor Geometry   : pixelArray=4032x3024 activeArray=Rect(0, 0 - 4032, 3024) physMm=5.6448x4.2336
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 693279730]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 4032x3024
+  Streams (RAW10)   : 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 3 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, HIGH_SPEED_VIDEO, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[2.35mm] aperture=[f/2.20] minFocusDist=66.666664 OIS=[0]
+  Sensor Geometry   : pixelArray=5184x3880 activeArray=Rect(0, 0 - 5184, 3880) physMm=5.184x3.88
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[7394, 47669118000]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 5184x3880
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 5184x3880
+  Streams (RAW16)   : 5184x3880
+  Streams (RAW10)   : 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 4 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[1.94mm] aperture=[f/2.40] minFocusDist=50.0 OIS=[0]
+  Sensor Geometry   : pixelArray=1600x1200 activeArray=Rect(0, 0 - 1600, 1200) physMm=1.792x1.344
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 634099200]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Streams (JPEG)    : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240 (+1 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 1600x1200
+  Streams (RAW10)   : 1600x1200
+  Streams (Video)   : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 5 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.74mm] aperture=[f/2.00] minFocusDist=2.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=3264x2448 activeArray=Rect(0, 0 - 3264, 2448) physMm=3.290112x2.467584
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[45088, 369327080]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Streams (JPEG)    : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960, 1560x720 (+9 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3264x2448
+  Streams (RAW10)   : 3264x2448
+  Streams (Video)   : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 6 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 4032x3024
+  Streams (RAW10)   : 6016x4512, 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 7 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.16mm] aperture=[f/2.00] minFocusDist=3.3333333 OIS=[0]
+  Sensor Geometry   : pixelArray=4032x3024 activeArray=Rect(0, 0 - 4032, 3024) physMm=5.6448x4.2336
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 693279730]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 4032x3024
+  Streams (RAW10)   : 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 8 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880
+  Streams (RAW10)   : 6016x4512, 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 9 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 10 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880, 4032x3024
+  Streams (RAW10)   : 6016x4512, 5184x3880, 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 11 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880, 4032x3024, 3264x2448
+  Streams (RAW10)   : 6016x4512, 5184x3880, 4032x3024, 3264x2448
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 12 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 13 (inCameraIdList=true) | Facing=FRONT | Level=LEVEL_3 | Orient=270°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[3.85mm] aperture=[f/2.00] minFocusDist=0.0 OIS=[0]
+  Sensor Geometry   : pixelArray=3280x2464 activeArray=Rect(0, 0 - 3280, 2464) physMm=5.248x3.9424
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[72288, 359536416]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (JPEG)    : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960 (+10 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3280x2464
+  Streams (RAW10)   : 3280x2464
+  Streams (Video)   : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 14 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880
+  Streams (RAW10)   : 6016x4512, 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+==================== END HAL & LENS AUDIT ====================
+
+==================== TUCAM HAL & LENS AUDIT (MANUAL_SETTINGS) ====================
+Timestamp         : 2026-12-11 20:36:28.368
+Package / PrivApp : com.android.camera | isPrivApp=true
+AllFilesAccess    : false
+Device / ROM      : Xiaomi Xiaomi Mi Note 10 (device=tucana, board=sm6150)
+Android Build     : Android 17 (API 37) | CP2A.260605.016
+Fingerprint       : Xiaomi/tucana/tucana:17/CP2A.260605.016/1792438068:user/test-keys
+
+--- SYSTEM PROPERTIES (CAMERA / HAL) ---
+  vendor.camera.aux.packagelist = com.android.camera
+  persist.vendor.camera.aux.packagelist = <empty>
+  vendor.camera.aux.packageblacklist = <empty>
+  persist.vendor.camera.privapp.list = com.android.camera
+  persist.vendor.camera.expose.aux = 1
+  persist.camera.expose.aux = <empty>
+  ro.product.device = tucana
+  ro.board.platform = sm6150
+  ro.boot.hardware = qcom
+  ro.build.version.security_patch = 2026-10-01
+
+--- CAMERA ID DISCOVERY ---
+  cameraIdList (official) : 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+  Probing IDs (0..15 + listed)...
+  Reachable IDs (15)   : 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+  Unreachable / Rejected probes:
+    - ID 15 -> IllegalArgumentException(getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 15: No such file or directory (-2))
+
+------------------------------------------------------------------------
+CAMERA ID 0 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 1 (inCameraIdList=true) | Facing=FRONT | Level=LEVEL_3 | Orient=270°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[3.85mm] aperture=[f/2.00] minFocusDist=0.0 OIS=[0]
+  Sensor Geometry   : pixelArray=3280x2464 activeArray=Rect(0, 0 - 3280, 2464) physMm=5.248x3.9424
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[72288, 359536416]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (JPEG)    : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960 (+10 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3280x2464
+  Streams (RAW10)   : 3280x2464
+  Streams (Video)   : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 2 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.16mm] aperture=[f/2.00] minFocusDist=3.3333333 OIS=[0]
+  Sensor Geometry   : pixelArray=4032x3024 activeArray=Rect(0, 0 - 4032, 3024) physMm=5.6448x4.2336
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 693279730]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 4032x3024
+  Streams (RAW10)   : 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 3 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, HIGH_SPEED_VIDEO, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[2.35mm] aperture=[f/2.20] minFocusDist=66.666664 OIS=[0]
+  Sensor Geometry   : pixelArray=5184x3880 activeArray=Rect(0, 0 - 5184, 3880) physMm=5.184x3.88
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[7394, 47669118000]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 5184x3880
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 5184x3880
+  Streams (RAW16)   : 5184x3880
+  Streams (RAW10)   : 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 4 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[1.94mm] aperture=[f/2.40] minFocusDist=50.0 OIS=[0]
+  Sensor Geometry   : pixelArray=1600x1200 activeArray=Rect(0, 0 - 1600, 1200) physMm=1.792x1.344
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 634099200]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Streams (JPEG)    : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360, 352x288, 320x240 (+1 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 1600x1200
+  Streams (RAW10)   : 1600x1200
+  Streams (Video)   : 1600x1200, 1440x1080, 1280x960, 1560x720, 1440x720, 1280x720, 800x600, 720x480, 640x480, 640x360 (+3 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 5 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.74mm] aperture=[f/2.00] minFocusDist=2.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=3264x2448 activeArray=Rect(0, 0 - 3264, 2448) physMm=3.290112x2.467584
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[45088, 369327080]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Streams (JPEG)    : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960, 1560x720 (+9 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3264x2448
+  Streams (RAW10)   : 3264x2448
+  Streams (Video)   : 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080 (+11 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 6 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 4032x3024
+  Streams (RAW10)   : 6016x4512, 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 7 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[8.16mm] aperture=[f/2.00] minFocusDist=3.3333333 OIS=[0]
+  Sensor Geometry   : pixelArray=4032x3024 activeArray=Rect(0, 0 - 4032, 3024) physMm=5.6448x4.2336
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 1600] expNs=[0, 693279730]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 4032x3024
+  Streams (RAW10)   : 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 8 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880
+  Streams (RAW10)   : 6016x4512, 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 9 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 10.0] maxDigitalZoom=10.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 10 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880, 4032x3024
+  Streams (RAW10)   : 6016x4512, 5184x3880, 4032x3024
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 11 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+13 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880, 4032x3024, 3264x2448
+  Streams (RAW10)   : 6016x4512, 5184x3880, 4032x3024, 3264x2448
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 12 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512
+  Streams (RAW10)   : 6016x4512
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 13 (inCameraIdList=true) | Facing=FRONT | Level=LEVEL_3 | Orient=270°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[3.85mm] aperture=[f/2.00] minFocusDist=0.0 OIS=[0]
+  Sensor Geometry   : pixelArray=3280x2464 activeArray=Rect(0, 0 - 3280, 2464) physMm=5.248x3.9424
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[72288, 359536416]
+  AE FPS Ranges     : [15-15], [30-30], [8-30]
+  Streams (Preview) : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (JPEG)    : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200, 1440x1080, 1280x960 (+10 more)
+  Streams (JPEG Hi) : <none>
+  Streams (YUV)     : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Streams (YUV Hi)  : <none>
+  Streams (RAW16)   : 3280x2464
+  Streams (RAW10)   : 3280x2464
+  Streams (Video)   : 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080, 1600x1200 (+12 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+------------------------------------------------------------------------
+CAMERA ID 14 (inCameraIdList=true) | Facing=BACK | Level=LEVEL_3 | Orient=90°
+  Capabilities      : BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIV_REPROC, READ_SETTINGS, MANUAL_SENSOR, BURST, MANUAL_POST
+  Optics            : focal=[6.74mm] aperture=[f/1.69] minFocusDist=10.0 OIS=[0, 1]
+  Sensor Geometry   : pixelArray=6016x4512 activeArray=Rect(0, 0 - 6016, 4512) physMm=9.6256x7.2192
+  Zoom & Exposure   : zoomRatioRange=[1.0, 50.0] maxDigitalZoom=50.0 iso=[100, 3200] expNs=[84120, 32000980320]
+  AE FPS Ranges     : [3-10], [10-10], [15-15], [30-30], [8-30]
+  Streams (Preview) : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (JPEG)    : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080, 2160x1080, 1920x1080 (+12 more)
+  Streams (JPEG Hi) : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (YUV)     : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Streams (YUV Hi)  : 6016x4512, 6016x3384, 4512x4512, 5184x3880, 6016x2776
+  Streams (RAW16)   : 6016x4512, 5184x3880
+  Streams (RAW10)   : 6016x4512, 5184x3880
+  Streams (Video)   : 4032x3024, 4032x2268, 3840x2160, 3280x2464, 3264x2448, 3008x2256, 3008x1692, 3008x1388, 1920x1440, 2340x1080 (+15 more)
+  Vendor Req Keys (1): android.control.aeExposureCompensation
+==================== END HAL & LENS AUDIT ====================
+20:36:31.423 [CAM_STATE] id=0 state=CLOSED

@@ -21,6 +21,8 @@ if [ -d "/sdcard" ]; then
 fi
 
 if pm path "$PKG" >/dev/null 2>&1; then
+  cmd appops set --user 0 "$PKG" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true
+  cmd appops set --user 0 "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>/dev/null || true
   appops set "$PKG" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true
   appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>/dev/null || true
   pm grant "$PKG" android.permission.CAMERA 2>/dev/null || true

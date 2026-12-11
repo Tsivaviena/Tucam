@@ -60,17 +60,30 @@ object CameraCharacteristicsHelper {
       .distinct()
   }
 
+  fun supportsSat50x(cameraManager: CameraManager, id: String): Boolean {
+    return runCatching {
+      val chars = cameraManager.getCameraCharacteristics(id)
+      val ratioUpper = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper ?: 0f
+      } else {
+        0f
+      }
+      val maxDigital = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 0f
+      maxOf(ratioUpper, maxDigital) >= 45f
+    }.getOrDefault(false)
+  }
+
   /**
    * Direct physical sensor routing calibrated against tucana HAL dumpsys:
    * - ID 3 (IMX350): 0.6x ultra-wide
    * - ID 0 (S5KHMX): 1x main, 108 MP, NIGHT, PRO 1x, Portrait 1x, safe fallback
    * - ID 2 (S5K2L7): 2x tele & Portrait 2x
-   * - ID 5 (OV08A10): 5x..50x periscope tele with OIS
+   * - ID 11 (Logical 4-lens SAT, 1.0..50.0x) or ID 5 (OV08A10): 5x..50x periscope tele with OIS
    * - ID 4 (OV02A10): Macro
    * - ID 1 (S5KGD1): 32 MP Selfie
    *
-   * Note: Logical SAT (ID 10) and Xiaomi private Bokeh (ID 6) are intentionally bypassed
-   * so custom Android 16 HALs never fail with Capteur 6/10 refusé.
+   * Note: Standalone ID 5 can deadlock CamX disconnect on custom Android 16/17 ROMs, whereas
+   * logical SAT ID 11 owns all 4 rear sensors including OV08A10 (3264x2448) smoothly.
    */
   fun resolveTargetCameraId(
     cameraManager: CameraManager,
@@ -101,8 +114,14 @@ object CameraCharacteristicsHelper {
       return findMainBackFallback(cameraManager, available)
     }
 
+    if (lens == TucanaLens.TELE_5X) {
+      if ("11" in available && supportsSat50x(cameraManager, "11")) return "11"
+      if ("5" in available) return "5"
+      if ("2" in available) return "2"
+      return findMainBackFallback(cameraManager, available)
+    }
+
     if (lens.physicalId in available) return lens.physicalId
-    if (lens == TucanaLens.TELE_5X && "2" in available) return "2"
     return findMainBackFallback(cameraManager, available)
   }
 
@@ -119,7 +138,8 @@ object CameraCharacteristicsHelper {
     }
     val ids = capabilities.availableIds
     val hasUltraWide = "3" in ids && !isCameraBlocked("3")
-    val hasTele5x = "5" in ids && !isCameraBlocked("5")
+    val hasTele5x = ("5" in ids && !isCameraBlocked("5")) ||
+      ("11" in ids && !isCameraBlocked("11"))
     val hasTele2x = "2" in ids && !isCameraBlocked("2")
 
     val minZ = if (hasUltraWide) 0.6f else 1.0f

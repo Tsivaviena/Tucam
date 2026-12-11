@@ -3,6 +3,7 @@ package com.example.camera.diagnostics
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
@@ -13,6 +14,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
@@ -35,6 +37,7 @@ data class HalLogStatus(
   val activeDirectory: String = "/sdcard/CAMERA/LOG",
   val activeFileName: String = "",
   val hasAllFilesAccess: Boolean = false,
+  val hasTreeAccess: Boolean = false,
   val isMirrorFallback: Boolean = false,
   val discoveredIdsSummary: String = "En attente…",
   val lastAuditTime: String? = null,
@@ -55,6 +58,9 @@ object HalLogInspector {
   private const val TAG = "HalLogInspector"
   private const val RELATIVE_SUBDIR = "CAMERA/LOG"
   private const val MAX_RING_LINES = 180
+  private const val PREFS_NAME = "tucam_log_prefs"
+  private const val KEY_LOG_TREE_URI = "log_tree_uri"
+  private const val KEY_STARTUP_STORAGE_DISMISSED = "startup_storage_prompt_dismissed"
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "TucamHalLogWriter").apply { isDaemon = true }
@@ -79,6 +85,12 @@ object HalLogInspector {
   private var directLogFile: File? = null
 
   @Volatile
+  private var treeRootUri: Uri? = null
+
+  @Volatile
+  private var treeSessionDocUri: Uri? = null
+
+  @Volatile
   private var mirrorMediaStoreUri: Uri? = null
 
   @Volatile
@@ -100,6 +112,7 @@ object HalLogInspector {
   fun init(context: Context) {
     val app = context.applicationContext ?: context
     appContext = app
+    treeRootUri = loadSavedTreeUri(app)
     if (!initialized.compareAndSet(false, true)) {
       refreshStorageTarget()
       return
@@ -121,6 +134,61 @@ object HalLogInspector {
   }
 
   fun getSuggestedExportFileName(): String = sessionFileName.replace(".log", ".txt")
+
+  fun buildInitialCameraLogDocumentUri(): Uri =
+    DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:CAMERA/LOG")
+
+  fun hasDirectOrTreeAccess(context: Context): Boolean {
+    if (checkAllFilesAccess()) return true
+    if (loadSavedTreeUri(context) != null) return true
+    val publicDir = getPublicCameraLogDir()
+    return publicDir != null && ensureWritableDir(publicDir)
+  }
+
+  fun isStartupStoragePromptNeeded(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val dismissed = prefs.getBoolean(KEY_STARTUP_STORAGE_DISMISSED, false)
+    return !dismissed && !hasDirectOrTreeAccess(context)
+  }
+
+  fun dismissStartupStoragePrompt(context: Context) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(KEY_STARTUP_STORAGE_DISMISSED, true)
+      .apply()
+  }
+
+  fun saveLogTreeUri(context: Context, treeUri: Uri): Boolean {
+    val app = context.applicationContext ?: context
+    appContext = app
+    runCatching {
+      app.contentResolver.takePersistableUriPermission(
+        treeUri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+      )
+    }
+    app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putString(KEY_LOG_TREE_URI, treeUri.toString())
+      .putBoolean(KEY_STARTUP_STORAGE_DISMISSED, false)
+      .apply()
+    treeRootUri = treeUri
+    treeSessionDocUri = null
+    ioExecutor.execute {
+      resolveTargetFileLocked(app, replayHistory = true)
+      appendLineLocked("STORAGE_TREE", "Persisted internal storage folder URI: $treeUri")
+    }
+    return true
+  }
+
+  fun hasPersistedTreeUri(context: Context): Boolean = loadSavedTreeUri(context) != null
+
+  private fun loadSavedTreeUri(context: Context): Uri? {
+    val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .getString(KEY_LOG_TREE_URI, null)
+      ?: return null
+    return runCatching { Uri.parse(raw) }.getOrNull()
+  }
 
   fun exportLogToUri(context: Context, uri: Uri): Boolean {
     val content = getFullLogText().ifBlank {
@@ -582,8 +650,19 @@ object HalLogInspector {
         Log.w(TAG, "Direct log write failed (${file.absolutePath}): ${err.message}")
       }
     }
-    val uri = mirrorMediaStoreUri
+    val treeDoc = treeSessionDocUri
     val ctx = appContext
+    if (treeDoc != null && ctx != null) {
+      val snapshotText = synchronized(fullBuffer) { fullBuffer.toString() }
+      runCatching {
+        val os = runCatching { ctx.contentResolver.openOutputStream(treeDoc, "w") }.getOrNull()
+          ?: ctx.contentResolver.openOutputStream(treeDoc)
+        os?.use { it.write(snapshotText.toByteArray(Charsets.UTF_8)) }
+      }.onFailure { err ->
+        Log.w(TAG, "SAF tree write failed ($treeDoc): ${err.message}")
+      }
+    }
+    val uri = mirrorMediaStoreUri
     if (uri != null && ctx != null) {
       val snapshotText = synchronized(fullBuffer) { fullBuffer.toString() }
       runCatching {
@@ -603,12 +682,22 @@ object HalLogInspector {
 
     val ctx = appContext
     if (ctx != null) {
-      // Attempt direct write to /sdcard/CAMERA/LOG first, else app external dir + MediaStore Download/CAMERA/LOG
+      // Attempt direct write to /sdcard/CAMERA/LOG first, else SAF tree / app external dir + MediaStore
       val directCrashFile = resolveDirectCrashFile(ctx, crashFileName)
       if (directCrashFile != null) {
         runCatching {
           directCrashFile.parentFile?.mkdirs()
           FileWriter(directCrashFile, false).use { it.write(report) }
+        }
+      }
+      val savedTree = treeRootUri ?: loadSavedTreeUri(ctx)
+      if (savedTree != null) {
+        createFileInTree(ctx, savedTree, crashFileName)?.let { crashDocUri ->
+          runCatching {
+            val os = runCatching { ctx.contentResolver.openOutputStream(crashDocUri, "w") }.getOrNull()
+              ?: ctx.contentResolver.openOutputStream(crashDocUri)
+            os?.use { it.write(report.toByteArray(Charsets.UTF_8)) }
+          }
         }
       }
       writeCrashMirrorToMediaStore(ctx, crashFileName, report)
@@ -678,8 +767,28 @@ object HalLogInspector {
     }
   }
 
+  private fun createFileInTree(context: Context, treeUri: Uri, fileName: String): Uri? {
+    return runCatching {
+      val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+      val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+      DocumentsContract.createDocument(context.contentResolver, parentDocUri, "text/plain", fileName)
+    }.getOrNull()
+  }
+
+  private fun formatTreeDirectoryLabel(treeUri: Uri): String {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull().orEmpty()
+    return when {
+      docId.startsWith("primary:") -> "/sdcard/${docId.removePrefix("primary:")}"
+      docId.isNotBlank() -> docId
+      else -> "Dossier interne (SAF)"
+    }
+  }
+
   private fun resolveTargetFileLocked(context: Context, replayHistory: Boolean) {
     val allFiles = checkAllFilesAccess()
+    val savedTree = treeRootUri ?: loadSavedTreeUri(context)
+    treeRootUri = savedTree
+
     val publicDir = getPublicCameraLogDir()
     if (publicDir != null && ensureWritableDir(publicDir)) {
       val target = File(publicDir, sessionFileName)
@@ -697,13 +806,47 @@ object HalLogInspector {
           activeDirectory = publicDir.absolutePath,
           activeFileName = sessionFileName,
           hasAllFilesAccess = allFiles,
+          hasTreeAccess = savedTree != null,
           isMirrorFallback = false,
         )
       }
       return
     }
 
-    // Fallback when /sdcard/CAMERA/LOG isn't writable directly: app-external + MediaStore Download/CAMERA/LOG
+    // Secondary direct option: persisted SAF internal folder (works without All Files Access!)
+    if (savedTree != null) {
+      if (treeSessionDocUri == null) {
+        treeSessionDocUri = createFileInTree(context, savedTree, sessionFileName)
+      }
+      val treeDoc = treeSessionDocUri
+      if (treeDoc != null) {
+        mirrorMediaStoreUri = null
+        val history = synchronized(fullBuffer) { fullBuffer.toString() }
+        if (history.isNotEmpty()) {
+          runCatching {
+            val os = runCatching { context.contentResolver.openOutputStream(treeDoc, "w") }.getOrNull()
+              ?: context.contentResolver.openOutputStream(treeDoc)
+            os?.use { it.write(history.toByteArray(Charsets.UTF_8)) }
+          }
+        }
+        val extDir = context.getExternalFilesDir(null)?.let { File(it, RELATIVE_SUBDIR) }
+        if (extDir != null && ensureWritableDir(extDir)) {
+          directLogFile = File(extDir, sessionFileName)
+        }
+        _status.update {
+          it.copy(
+            activeDirectory = formatTreeDirectoryLabel(savedTree),
+            activeFileName = sessionFileName,
+            hasAllFilesAccess = allFiles,
+            hasTreeAccess = true,
+            isMirrorFallback = false,
+          )
+        }
+        return
+      }
+    }
+
+    // Fallback when neither direct /sdcard/CAMERA/LOG nor SAF folder is granted yet
     val extDir = context.getExternalFilesDir(null)?.let { File(it, RELATIVE_SUBDIR) }
     if (extDir != null && ensureWritableDir(extDir)) {
       val target = File(extDir, sessionFileName)
@@ -740,6 +883,7 @@ object HalLogInspector {
         },
         activeFileName = sessionFileName,
         hasAllFilesAccess = allFiles,
+        hasTreeAccess = false,
         isMirrorFallback = true,
       )
     }

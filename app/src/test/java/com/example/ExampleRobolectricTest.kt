@@ -217,4 +217,55 @@ class ExampleRobolectricTest {
     assertTrue(exportedText.contains("Probe sensor 5 clean request"))
     exportFile.delete()
   }
+
+  @Test
+  fun `resolveTargetCameraId routes 5x to logical 50x SAT ID 11 when present and falls back cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val cm = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+    val shadowCm = org.robolectric.Shadows.shadowOf(cm)
+    listOf("0", "1", "2", "3", "4", "5", "11").forEach { id ->
+      val chars = org.robolectric.shadows.ShadowCameraCharacteristics.newCameraCharacteristics()
+      val shadowChars = org.robolectric.Shadows.shadowOf(chars)
+      shadowChars.set(
+        android.hardware.camera2.CameraCharacteristics.LENS_FACING,
+        if (id == "1") android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
+        else android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK,
+      )
+      if (id == "11") {
+        shadowChars.set(
+          android.hardware.camera2.CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM,
+          50.0f,
+        )
+      }
+      shadowCm.addCamera(id, chars)
+    }
+
+    CameraCharacteristicsHelper.clearBlockedCache()
+    assertEquals("11", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
+
+    CameraCharacteristicsHelper.markCameraBlocked("11")
+    assertEquals("5", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
+
+    CameraCharacteristicsHelper.markCameraBlocked("5")
+    assertEquals("2", CameraCharacteristicsHelper.resolveTargetCameraId(cm, CameraMode.PHOTO, TucanaLens.TELE_5X))
+    CameraCharacteristicsHelper.clearBlockedCache()
+  }
+
+  @Test
+  fun `hal log inspector startup storage prompt clears when SAF tree uri is saved`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    context.getSharedPreferences("tucam_log_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+    org.robolectric.shadows.ShadowEnvironment.setExternalStorageState(android.os.Environment.MEDIA_UNMOUNTED)
+    try {
+      // Even when /sdcard/CAMERA/LOG isn't directly writable, make sure prompt triggers until SAF tree is saved
+      assertFalse(HalLogInspector.hasPersistedTreeUri(context))
+      val treeUri = android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ACAMERA%2FLOG")
+      assertTrue(HalLogInspector.saveLogTreeUri(context, treeUri))
+      assertTrue(HalLogInspector.hasPersistedTreeUri(context))
+      assertTrue(HalLogInspector.hasDirectOrTreeAccess(context))
+      assertFalse(HalLogInspector.isStartupStoragePromptNeeded(context))
+    } finally {
+      org.robolectric.shadows.ShadowEnvironment.setExternalStorageState(android.os.Environment.MEDIA_MOUNTED)
+    }
+  }
 }

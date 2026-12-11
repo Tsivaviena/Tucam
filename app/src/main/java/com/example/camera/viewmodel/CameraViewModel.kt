@@ -227,7 +227,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val caps = stateSnapshot.capabilities
     val idsKnown = caps.availableIds.isNotEmpty()
     val blockedInSession = CameraCharacteristicsHelper.isCameraBlocked(lens.physicalId)
-    val physAvailable = (!idsKnown || lens.physicalId in caps.availableIds) && !blockedInSession
+    val physAvailable = when {
+      lens == TucanaLens.TELE_5X ->
+        ((!idsKnown || "11" in caps.availableIds) && !CameraCharacteristicsHelper.isCameraBlocked("11")) ||
+          ((!idsKnown || "5" in caps.availableIds) && !CameraCharacteristicsHelper.isCameraBlocked("5"))
+      else -> (!idsKnown || lens.physicalId in caps.availableIds) && !blockedInSession
+    }
     val auxBlocked = !physAvailable && lens != TucanaLens.MAIN && lens != TucanaLens.SELFIE
 
     HalLogInspector.logEvent(
@@ -329,7 +334,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val idsKnown = ids.isNotEmpty()
     val hasUw = (!idsKnown || "3" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("3")
     val has2x = (!idsKnown || "2" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("2")
-    val has5x = (!idsKnown || "5" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("5")
+    val has5x = ((!idsKnown || "11" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("11")) ||
+      ((!idsKnown || "5" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("5"))
 
     val nextLens = TucanaKotlinPipeline.selectPhysicalLensForZoom(
       zoomRatio = clamped,

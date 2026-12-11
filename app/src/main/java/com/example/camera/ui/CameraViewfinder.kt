@@ -334,10 +334,10 @@ fun CameraViewfinder(
 
               override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
                 lastFrameTickMs = System.currentTimeMillis()
-                if (latestIsLensSwitching || switchSnapshotBitmap != null) {
+                if (switchSnapshotBitmap != null) {
                   switchSnapshotBitmap = null
-                  latestOnFrameRendered()
                 }
+                latestOnFrameRendered()
               }
             }
           }

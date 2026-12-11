@@ -32,12 +32,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BlurOn
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -121,6 +123,20 @@ fun CameraScreen(
   }
 
   val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+  var showStartupStorageDialog by remember { mutableStateOf(false) }
+
+  val openStorageTreeLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocumentTree()
+  ) { uri ->
+    if (uri != null) {
+      HalLogInspector.saveLogTreeUri(context, uri)
+      showStartupStorageDialog = false
+      coroutineScope.launch {
+        snackbarHostState.showSnackbar("Dossier de stockage interne accordé pour les journaux")
+      }
+    }
+  }
+
   val exportLogLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("text/plain")
   ) { uri ->
@@ -139,6 +155,12 @@ fun CameraScreen(
       permissionLauncher.launch(
         arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
       )
+    }
+  }
+
+  LaunchedEffect(hasCameraPermission) {
+    if (hasCameraPermission && HalLogInspector.isStartupStoragePromptNeeded(context)) {
+      showStartupStorageDialog = true
     }
   }
 
@@ -359,6 +381,18 @@ fun CameraScreen(
               }
             },
             onRequestAllFilesAccess = {
+              openStorageTreeLauncher.launch(HalLogInspector.buildInitialCameraLogDocumentUri())
+            },
+            onDismiss = { viewModel.setSettingsOpen(false) },
+          )
+        }
+
+        if (showStartupStorageDialog) {
+          StartupStoragePermissionDialog(
+            onGrantFolder = {
+              openStorageTreeLauncher.launch(HalLogInspector.buildInitialCameraLogDocumentUri())
+            },
+            onOpenSystemAllFiles = {
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val pkgIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                   data = Uri.fromParts("package", context.packageName, null)
@@ -367,10 +401,113 @@ fun CameraScreen(
                 runCatching { context.startActivity(pkgIntent) }
                   .onFailure { runCatching { context.startActivity(fallbackIntent) } }
               }
+              showStartupStorageDialog = false
             },
-            onDismiss = { viewModel.setSettingsOpen(false) },
+            onDismissLater = {
+              HalLogInspector.dismissStartupStoragePrompt(context)
+              showStartupStorageDialog = false
+            },
           )
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun StartupStoragePermissionDialog(
+  onGrantFolder: () -> Unit,
+  onOpenSystemAllFiles: () -> Unit,
+  onDismissLater: () -> Unit,
+) {
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(Color.Black.copy(alpha = 0.72f))
+      .padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(
+      modifier = Modifier
+        .widthIn(max = 420.dp)
+        .clip(RoundedCornerShape(24.dp))
+        .background(DeepSlateSurface)
+        .border(0.8.dp, SubtleBorder, RoundedCornerShape(24.dp))
+        .padding(24.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(58.dp)
+          .clip(CircleShape)
+          .background(LeicaAmber.copy(alpha = 0.14f))
+          .border(1.dp, LeicaAmber, CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.FolderOpen,
+          contentDescription = null,
+          tint = LeicaAmber,
+          modifier = Modifier.size(28.dp),
+        )
+      }
+
+      Text(
+        text = stringResource(R.string.perm_storage_title),
+        style = MaterialTheme.typography.titleLarge,
+        color = PureWhite,
+        textAlign = TextAlign.Center,
+      )
+      Text(
+        text = stringResource(R.string.perm_storage_subtitle),
+        style = MaterialTheme.typography.bodyMedium,
+        color = OpticalGray,
+        textAlign = TextAlign.Center,
+      )
+
+      Spacer(modifier = Modifier.height(2.dp))
+
+      Button(
+        onClick = onGrantFolder,
+        colors = ButtonDefaults.buttonColors(containerColor = LeicaAmber, contentColor = ObsidianBlack),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(48.dp)
+          .testTag("startup_grant_tree_button"),
+      ) {
+        Text(
+          text = stringResource(R.string.perm_storage_grant),
+          style = MaterialTheme.typography.labelLarge,
+        )
+      }
+
+      OutlinedButton(
+        onClick = onOpenSystemAllFiles,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(48.dp)
+          .testTag("startup_open_all_files_button"),
+      ) {
+        Text(
+          text = stringResource(R.string.perm_storage_system_settings),
+          style = MaterialTheme.typography.labelLarge,
+          color = PureWhite,
+        )
+      }
+
+      TextButton(
+        onClick = onDismissLater,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(48.dp)
+          .testTag("startup_dismiss_storage_button"),
+      ) {
+        Text(
+          text = stringResource(R.string.perm_storage_later),
+          style = MaterialTheme.typography.labelLarge,
+          color = OpticalGray,
+        )
       }
     }
   }

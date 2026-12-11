@@ -48,26 +48,21 @@ jobs:
             gradle testDebugUnitTest assembleDebug --no-daemon
           fi
 
-      - name: Package Ready-to-Flash Magisk Module ZIP (Tucam-Magisk-tucana.zip)
+      - name: Stage Single Flashable Magisk Module (Tucam-Magisk-tucana.zip)
         run: |
           rm -rf dist
-          mkdir -p dist/magisk-stage
-          cp -r magisk-module/* dist/magisk-stage/
-          rm -f dist/magisk-stage/system/priv-app/Tucam/.gitkeep
+          mkdir -p dist
+          cp -r magisk-module/* dist/
+          rm -f dist/system/priv-app/Tucam/.gitkeep
+          cp app/build/outputs/apk/debug/app-debug.apk dist/system/priv-app/Tucam/Tucam.apk
 
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Tucam.apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist/magisk-stage/system/priv-app/Tucam/Tucam.apk
-
-          chmod 0755 dist/magisk-stage/META-INF/com/google/android/update-binary
-          chmod 0755 dist/magisk-stage/customize.sh
-          if [ -f dist/magisk-stage/service.sh ]; then
-            chmod 0755 dist/magisk-stage/service.sh
+          chmod 0755 dist/META-INF/com/google/android/update-binary
+          chmod 0755 dist/customize.sh
+          if [ -f dist/service.sh ]; then
+            chmod 0755 dist/service.sh
           fi
 
-          (cd dist/magisk-stage && zip -r9 ../Tucam-Magisk-tucana.zip .)
-          rm -rf dist/magisk-stage
-
-      - name: Upload Tucam Magisk Module & APK
+      - name: Upload Directly-Flashable Magisk Module (Tucam-Magisk-tucana.zip)
         uses: actions/upload-artifact@v4
         with:
           name: Tucam-Magisk-tucana

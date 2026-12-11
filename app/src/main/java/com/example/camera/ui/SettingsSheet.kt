@@ -417,7 +417,7 @@ fun SettingsSheet(
           } else {
             logSubtitle
           },
-          trailingBadge = if (logStatus.isMirrorFallback) "Autoriser" else "Actif",
+          trailingBadge = if (logStatus.isMirrorFallback) "Choisir" else "Actif",
           trailingIcon = Icons.Outlined.FolderOpen,
           isPositive = !logStatus.isMirrorFallback,
           palette = palette,

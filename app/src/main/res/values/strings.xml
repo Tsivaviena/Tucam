@@ -52,6 +52,11 @@
     <string name="perm_subtitle">Tucam nécessite la caméra (et le micro pour la vidéo) afin de piloter les capteurs du Mi Note 10.</string>
     <string name="perm_grant">Autoriser la caméra</string>
     <string name="perm_settings">Ouvrir les paramètres</string>
+    <string name="perm_storage_title">Accorder le stockage interne</string>
+    <string name="perm_storage_subtitle">Choisissez un dossier interne (ex. CAMERA/LOG) afin d\'enregistrer en direct les journaux HAL, diagnostics de capteurs et rapports de crash sans blocage Android.</string>
+    <string name="perm_storage_grant">Choisir le dossier interne</string>
+    <string name="perm_storage_system_settings">Paramètres système (tous les fichiers)</string>
+    <string name="perm_storage_later">Plus tard</string>
 
     <!-- Settings (MIUI / HyperOS) -->
     <string name="settings_title">Paramètres</string>
@@ -66,8 +71,8 @@
     <string name="settings_section_diagnostics">Journal HAL &amp; Crashs</string>
     <string name="settings_hal_audit_title">Relancer l\'audit HAL &amp; Lens</string>
     <string name="settings_hal_audit_subtitle">Réinspecter les IDs 0..15 et écrire dans le journal</string>
-    <string name="settings_hal_storage_grant_title">Autoriser /sdcard/CAMERA/LOG</string>
-    <string name="settings_hal_storage_grant_subtitle">Repli actif sans permission spéciale · Export disponible</string>
+    <string name="settings_hal_storage_grant_title">Accorder le dossier interne</string>
+    <string name="settings_hal_storage_grant_subtitle">Contournement Android sans bouton grisé · Sélection directe du dossier</string>
     <string name="settings_hal_storage_active_title">Écriture directe active</string>
     <string name="settings_hal_export_title">Exporter le journal (.txt)</string>
     <string name="settings_hal_export_subtitle">Enregistrer partout (y compris /sdcard/CAMERA/LOG)</string>
