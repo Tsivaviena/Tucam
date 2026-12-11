@@ -16,13 +16,10 @@ android {
     applicationId = "com.android.camera"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "3.1"
+    versionCode = 5
+    versionName = "3.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    ndk {
-      abiFilters += "arm64-v8a"
-    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -69,17 +66,6 @@ android {
   packaging {
     jniLibs {
       useLegacyPackaging = true
-    }
-  }
-  val androidSdkDir = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME")
-  val hasNativeToolchain = androidSdkDir != null &&
-    file("$androidSdkDir/ndk").listFiles()?.isNotEmpty() == true &&
-    file("$androidSdkDir/cmake").listFiles()?.isNotEmpty() == true
-  if (hasNativeToolchain) {
-    externalNativeBuild {
-      cmake {
-        path = file("src/main/cpp/CMakeLists.txt")
-      }
     }
   }
   testOptions {

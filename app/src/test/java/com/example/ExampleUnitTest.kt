@@ -6,7 +6,7 @@ import com.example.camera.model.CameraUiState
 import com.example.camera.model.ProOutputFormat
 import com.example.camera.model.SensorCapabilities
 import com.example.camera.model.TucanaLens
-import com.example.camera.turbo.TucanaNativeSuite
+import com.example.camera.turbo.TucanaKotlinPipeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -97,38 +97,35 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun nativeSuiteDeclares10EnginesAndPhysicalZoomHysteresisWorks() {
-    assertEquals(10, TucanaNativeSuite.totalCount)
-    assertEquals(10, TucanaNativeSuite.ALL_ENGINE_NAMES.distinct().size)
-
+  fun kotlinPipelinePhysicalZoomHysteresisWorks() {
     assertEquals(
       TucanaLens.ULTRA_WIDE,
-      TucanaNativeSuite.selectPhysicalLensForZoom(0.6f, TucanaLens.MAIN, hasUw = true, has2x = true, has5x = true),
+      TucanaKotlinPipeline.selectPhysicalLensForZoom(0.6f, TucanaLens.MAIN, hasUw = true, has2x = true, has5x = true),
     )
     // Hysteresis keeps ULTRA_WIDE up to 1.03x when already on ULTRA_WIDE
     assertEquals(
       TucanaLens.ULTRA_WIDE,
-      TucanaNativeSuite.selectPhysicalLensForZoom(1.01f, TucanaLens.ULTRA_WIDE, hasUw = true, has2x = true, has5x = true),
+      TucanaKotlinPipeline.selectPhysicalLensForZoom(1.01f, TucanaLens.ULTRA_WIDE, hasUw = true, has2x = true, has5x = true),
     )
     assertEquals(
       TucanaLens.MAIN,
-      TucanaNativeSuite.selectPhysicalLensForZoom(1.05f, TucanaLens.ULTRA_WIDE, hasUw = true, has2x = true, has5x = true),
+      TucanaKotlinPipeline.selectPhysicalLensForZoom(1.05f, TucanaLens.ULTRA_WIDE, hasUw = true, has2x = true, has5x = true),
     )
     assertEquals(
       TucanaLens.TELE_2X,
-      TucanaNativeSuite.selectPhysicalLensForZoom(2.0f, TucanaLens.MAIN, hasUw = true, has2x = true, has5x = true),
+      TucanaKotlinPipeline.selectPhysicalLensForZoom(2.0f, TucanaLens.MAIN, hasUw = true, has2x = true, has5x = true),
     )
     assertEquals(
       TucanaLens.TELE_5X,
-      TucanaNativeSuite.selectPhysicalLensForZoom(5.0f, TucanaLens.TELE_2X, hasUw = true, has2x = true, has5x = true),
+      TucanaKotlinPipeline.selectPhysicalLensForZoom(5.0f, TucanaLens.TELE_2X, hasUw = true, has2x = true, has5x = true),
     )
     assertEquals(
       TucanaLens.TELE_5X,
-      TucanaNativeSuite.selectPhysicalLensForZoom(4.8f, TucanaLens.TELE_5X, hasUw = true, has2x = true, has5x = true),
+      TucanaKotlinPipeline.selectPhysicalLensForZoom(4.8f, TucanaLens.TELE_5X, hasUw = true, has2x = true, has5x = true),
     )
     assertEquals(
       TucanaLens.TELE_2X,
-      TucanaNativeSuite.selectPhysicalLensForZoom(4.6f, TucanaLens.TELE_5X, hasUw = true, has2x = true, has5x = true),
+      TucanaKotlinPipeline.selectPhysicalLensForZoom(4.6f, TucanaLens.TELE_5X, hasUw = true, has2x = true, has5x = true),
     )
   }
 

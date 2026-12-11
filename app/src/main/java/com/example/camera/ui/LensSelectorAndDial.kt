@@ -14,14 +14,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,7 +48,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.camera.model.CameraMode
 import com.example.camera.model.TucanaLens
@@ -67,6 +69,13 @@ import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private val REAR_CAPSULE_LENSES = listOf(
+  TucanaLens.ULTRA_WIDE,
+  TucanaLens.MAIN,
+  TucanaLens.TELE_2X,
+  TucanaLens.TELE_5X,
+)
+
 @Composable
 fun LensSelectorAndDial(
   mode: CameraMode,
@@ -75,6 +84,7 @@ fun LensSelectorAndDial(
   minZoom: Float,
   maxZoom: Float,
   isZoomWheelOpen: Boolean,
+  onSelectLens: (TucanaLens) -> Unit,
   onToggleZoomWheel: () -> Unit,
   onZoomChange: (Float, Boolean, Boolean) -> Unit,
   onCloseWheel: () -> Unit,
@@ -108,18 +118,16 @@ fun LensSelectorAndDial(
       )
     }
 
-    if (canUseZoomWheel) {
-      var dragZoomAccum by remember { mutableFloatStateOf(zoomRatio) }
-      var lastHapticBucket by remember { mutableFloatStateOf(-1f) }
+    var dragZoomAccum by remember { mutableFloatStateOf(zoomRatio) }
+    var lastHapticBucket by remember { mutableFloatStateOf(-1f) }
 
-      Row(
-        modifier = Modifier
-          .widthIn(min = 128.dp)
-          .heightIn(min = 48.dp)
-          .clip(RoundedCornerShape(24.dp))
-          .background(Color(0x900C0D12))
-          .border(1.dp, SubtleBorder, RoundedCornerShape(24.dp))
-          .pointerInput(safeMin, safeMax) {
+    val capsuleModifier = Modifier
+      .clip(RoundedCornerShape(28.dp))
+      .background(Color(0x960C0D12))
+      .border(1.dp, SubtleBorder, RoundedCornerShape(28.dp))
+      .let { base ->
+        if (canUseZoomWheel) {
+          base.pointerInput(safeMin, safeMax) {
             detectHorizontalDragGestures(
               onDragStart = {
                 dragZoomAccum = latestZoom.coerceIn(safeMin, safeMax)
@@ -143,35 +151,75 @@ fun LensSelectorAndDial(
               },
             )
           }
-          .clickable {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onToggleZoomWheel()
+        } else {
+          base
+        }
+      }
+      .padding(horizontal = 6.dp, vertical = 2.dp)
+      .testTag("lens_selector_capsule")
+
+    Row(
+      modifier = capsuleModifier,
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      REAR_CAPSULE_LENSES.forEach { lens ->
+        val isActive = selectedLens == lens
+        val activeLabel = if (canUseZoomWheel) {
+          formatZoomLabel(zoomRatio)
+        } else {
+          lens.shortLabel
+        }
+        val inactiveLabel = when (lens) {
+          TucanaLens.ULTRA_WIDE -> "0.6"
+          TucanaLens.MAIN -> "1"
+          TucanaLens.TELE_2X -> "2"
+          TucanaLens.TELE_5X -> "5"
+          else -> lens.shortLabel
+        }
+        val lensDesc = "Objectif ${lens.shortLabel}"
+
+        Box(
+          modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
+            .clickable {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              if (isActive && canUseZoomWheel) {
+                onToggleZoomWheel()
+              } else {
+                onSelectLens(lens)
+              }
+            }
+            .semantics { contentDescription = lensDesc }
+            .testTag("lens_pill_${lens.physicalId}"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            modifier = Modifier
+              .size(if (isActive) 40.dp else 36.dp)
+              .clip(CircleShape)
+              .background(if (isActive) Color(0xCC161820) else Color.Transparent)
+              .then(
+                if (isActive) {
+                  Modifier.border(1.4.dp, LeicaAmber, CircleShape)
+                } else {
+                  Modifier
+                }
+              ),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = if (isActive) activeLabel else inactiveLabel,
+              style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = if (isActive && activeLabel.length > 3) 10.sp else 12.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+              ),
+              maxLines = 1,
+              color = if (isActive) LeicaAmber else PureWhite.copy(alpha = 0.85f),
+            )
           }
-          .padding(horizontal = 18.dp, vertical = 10.dp)
-          .testTag("continuous_zoom_pill"),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Box(
-          modifier = Modifier
-            .size(4.dp)
-            .clip(CircleShape)
-            .background(OpticalGray.copy(alpha = 0.65f)),
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-          text = formatZoomLabel(zoomRatio),
-          style = MaterialTheme.typography.titleSmall,
-          maxLines = 1,
-          color = LeicaAmber,
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Box(
-          modifier = Modifier
-            .size(4.dp)
-            .clip(CircleShape)
-            .background(OpticalGray.copy(alpha = 0.65f)),
-        )
+        }
       }
     }
   }

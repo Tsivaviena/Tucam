@@ -56,12 +56,19 @@
     <!-- Settings (MIUI / HyperOS) -->
     <string name="settings_title">Paramètres</string>
     <string name="settings_subtitle">Mi Note 10 · Tucam</string>
+    <string name="settings_kotlin_badge">Pur Kotlin</string>
     <string name="settings_section_appearance">Apparence</string>
     <string name="settings_theme_title">Thème de l\'interface</string>
     <string name="settings_section_photo">Capture &amp; Format PRO</string>
     <string name="settings_pro_format_title">Sortie d\'images</string>
     <string name="settings_section_video">Vidéo &amp; Fréquence</string>
     <string name="settings_video_title">Qualité vidéo</string>
+    <string name="settings_section_diagnostics">Journal HAL &amp; Crashs</string>
+    <string name="settings_hal_audit_title">Relancer l\'audit HAL &amp; Lens</string>
+    <string name="settings_hal_audit_subtitle">Réinspecter les IDs 0..15 et écrire dans CAMERA/LOG</string>
+    <string name="settings_hal_storage_grant_title">Autoriser /sdcard/CAMERA/LOG</string>
+    <string name="settings_hal_storage_grant_subtitle">Actuellement en repli Documents/CAMERA/LOG</string>
+    <string name="settings_hal_storage_active_title">Écriture directe active</string>
 
     <!-- Capture Feedback -->
     <string name="capture_saving_108mp">Assemblage 108 MP…</string>

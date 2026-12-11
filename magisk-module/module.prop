@@ -1,6 +1,6 @@
 id=tucam_tucana
 name=Tucam Camera (Mi Note 10 / tucana)
-version=v3.1
-versionCode=310
+version=v3.2
+versionCode=320
 author=Tucam
-description=Caméra système MIUI-style pour Xiaomi Mi Note 10 (tucana) : zoom continu 0.6x-50x sans couture (watchdog 5x anti-gel), 108 MP Drizzle streaming C++, rendu Leica Vibrant et paramètres HyperOS.
+description=Caméra MIUI-style pure Kotlin pour Xiaomi Mi Note 10 (tucana) : sélecteur d'objectifs 0.6/1x/2/5 + zoom continu 0.6x-50x et inspecteur live HAL/Lens/Crash dans /sdcard/CAMERA/LOG.

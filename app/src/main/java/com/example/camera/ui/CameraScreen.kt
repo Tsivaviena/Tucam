@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -288,6 +289,7 @@ fun CameraScreen(
               minZoom = effectiveMinZoom,
               maxZoom = effectiveMaxZoom,
               isZoomWheelOpen = uiState.isZoomWheelOpen,
+              onSelectLens = viewModel::selectLens,
               onToggleZoomWheel = viewModel::toggleZoomWheel,
               onZoomChange = { zoom, dragging, openWheel ->
                 viewModel.updateZoomRatio(zoom, dragging = dragging, openWheel = openWheel)
@@ -324,6 +326,17 @@ fun CameraScreen(
             onSelectTheme = viewModel::setThemeMode,
             onSelectProFormat = viewModel::setProOutputFormat,
             onSelectVideoQuality = viewModel::setVideoQuality,
+            onRunHalAudit = viewModel::runHalAuditNow,
+            onRequestAllFilesAccess = {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pkgIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                  data = Uri.fromParts("package", context.packageName, null)
+                }
+                val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                runCatching { context.startActivity(pkgIntent) }
+                  .onFailure { runCatching { context.startActivity(fallbackIntent) } }
+              }
+            },
             onDismiss = { viewModel.setSettingsOpen(false) },
           )
         }

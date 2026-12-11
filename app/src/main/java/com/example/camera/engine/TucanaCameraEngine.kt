@@ -28,6 +28,7 @@ import android.util.Rational
 import android.util.Size
 import android.view.Surface
 import com.example.camera.data.MediaStoreRepository
+import com.example.camera.diagnostics.HalLogInspector
 import com.example.camera.model.AspectRatioOption
 import com.example.camera.model.CameraMode
 import com.example.camera.model.FlashMode
@@ -49,6 +50,7 @@ import java.util.concurrent.atomic.AtomicLong
 class TucanaCameraEngine(
   private val context: Context,
   private val mediaRepo: MediaStoreRepository,
+  private val isPrivApp: Boolean,
   private val onCapabilitiesUpdated: (SensorCapabilities) -> Unit,
   private val onMediaSaved: (Uri, Boolean) -> Unit,
   private val onStatusMessage: (String?) -> Unit,
@@ -154,8 +156,17 @@ class TucanaCameraEngine(
   private var portraitSubjectCenter: Pair<Float, Float> = 0.5f to 0.44f
   private var portraitSubjectRadius: Pair<Float, Float> = 0.25f to 0.32f
   private var lastTapFocus: Pair<Float, Float>? = null
+  private val startupAuditDone = AtomicBoolean(false)
+  private var sessionCreateStartMs: Long = 0L
+
+  fun triggerHalAudit(reason: String = "MANUAL") {
+    HalLogInspector.dumpFullHalAndLenses(cameraManager, isPrivApp, reason)
+  }
 
   fun attachPreviewSurface(surfaceTexture: SurfaceTexture) {
+    if (startupAuditDone.compareAndSet(false, true)) {
+      HalLogInspector.dumpFullHalAndLenses(cameraManager, isPrivApp, "STARTUP")
+    }
     cameraHandler.post {
       if (isClosing.get()) return@post
       if (previewSurfaceTexture !== surfaceTexture) {
@@ -229,11 +240,13 @@ class TucanaCameraEngine(
       } else if (activeId != "0" && activeId != "1") {
         // Active auxiliary sensor has open session yet stopped producing frames -> fall back cleanly
         Log.w(TAG, "Auxiliary sensor $activeId stalled in live stream; failing over cleanly")
+        HalLogInspector.logError(TAG, "Auxiliary sensor $activeId stalled in live stream (no frame) -> fallback")
         CameraCharacteristicsHelper.markCameraBlocked(activeId)
         val fallbackId = if (activeId == "5" && currentZoomRatio >= 2.0f && !CameraCharacteristicsHelper.isCameraBlocked("2")) "2" else "0"
         reopenCameraLocked(fallbackId)
       } else {
         Log.w(TAG, "Main sensor stream stalled; resetting surface and session")
+        HalLogInspector.logEvent("WATCHDOG", "Main sensor $activeId stream stalled -> recreating session")
         runCatching { previewSurface?.release() }
         previewSurface = null
         previewSurfaceOwnerId = null
@@ -244,6 +257,9 @@ class TucanaCameraEngine(
 
   fun notifyPreviewFrameRendered() {
     if (!awaitingFirstFrame.getAndSet(false)) return
+    val elapsed = (System.currentTimeMillis() - sessionCreateStartMs).coerceAtLeast(0L)
+    val camId = currentCameraId ?: "?"
+    HalLogInspector.logFirstFrame(camId, elapsed, timedOut = false)
     cameraHandler.post {
       cancelFirstFrameWatchdogLocked()
       onLensSwitching(false)
@@ -325,6 +341,25 @@ class TucanaCameraEngine(
       currentProParams = proParams
       proOutputFormat = proFormat
       videoQuality = videoOption
+
+      HalLogInspector.updateSnapshot {
+        it.copy(
+          mode = mode.name,
+          lens = "${lens.shortLabel}(id=${lens.physicalId})",
+          zoomRatio = zoomRatio,
+          is108Mp = effective108Mp,
+          isPrivApp = isPrivApp,
+        )
+      }
+      if (cameraIdChanged) {
+        HalLogInspector.logLensOrModeSwitch(
+          mode = mode.name,
+          lens = "${lens.shortLabel}(id=${lens.physicalId})",
+          zoomRatio = zoomRatio,
+          resolvedCameraId = resolvedId,
+          reason = "configure(prev=$activeOrPendingId)",
+        )
+      }
 
       if (previewSurfaceTexture == null || isAppPaused) return@post
 
@@ -469,6 +504,7 @@ class TucanaCameraEngine(
         )
       }.onFailure { err ->
         Log.e(TAG, "Capture failed", err)
+        HalLogInspector.logError(TAG, "capturePhoto failed on id=${currentCameraId ?: "?"} mode=$currentMode", err)
         onStatusMessage(null)
         onError("Échec de capture : ${err.localizedMessage ?: "erreur HAL"}")
       }
@@ -547,7 +583,8 @@ class TucanaCameraEngine(
     val srcH = stillHeight
     val orient = burstOrientationDeg
     val baseName = burstBaseName
-    onStatusMessage("Reconstruction C++ 108 MP (12032×9024)…")
+    val camIdSnap = currentCameraId ?: "0"
+    onStatusMessage("Assemblage Kotlin 108 MP (12032×9024)…")
 
     ioExecutor.execute {
       runCatching {
@@ -560,14 +597,29 @@ class TucanaCameraEngine(
         )
         onStatusMessage(null)
         if (uri != null) {
+          HalLogInspector.logCaptureOutcome(
+            mode = "MP_108_STREAM",
+            cameraId = camIdSnap,
+            requestedDesc = "${srcW}x${srcH} frames=${framesSnapshot.size}",
+            savedDesc = "12032x9024 uri=$uri",
+            success = true,
+          )
           onMediaSaved(uri, false)
         } else {
+          HalLogInspector.logCaptureOutcome(
+            mode = "MP_108_STREAM",
+            cameraId = camIdSnap,
+            requestedDesc = "${srcW}x${srcH}",
+            savedDesc = "null",
+            success = false,
+          )
           onError("Impossible d'enregistrer l'image 108 MP")
         }
       }.onFailure { err ->
-        Log.w(TAG, "108MP Super-Res save failed: ${err.message}")
+        Log.w(TAG, "108MP Kotlin streaming save failed: ${err.message}")
+        HalLogInspector.logError(TAG, "108MP streaming save failed on id=$camIdSnap", err)
         onStatusMessage(null)
-        onError("Erreur reconstruction 108 MP")
+        onError("Erreur encodage 108 MP")
       }
     }
   }
@@ -808,7 +860,9 @@ class TucanaCameraEngine(
     cancelCloseWatchdogLocked()
     currentCameraId = targetId
 
-    val chars = runCatching { cameraManager.getCameraCharacteristics(targetId) }.getOrNull()
+    val chars = runCatching { cameraManager.getCameraCharacteristics(targetId) }
+      .onFailure { HalLogInspector.logError(TAG, "getCameraCharacteristics($targetId) threw", it) }
+      .getOrNull()
     if (chars == null) {
       if (targetId != "0") {
         reopenCameraLocked("0")
@@ -825,12 +879,14 @@ class TucanaCameraEngine(
     onCapabilitiesUpdated(caps)
 
     openingCameraId = targetId
+    HalLogInspector.logCameraOpenAttempt(targetId, isPrivApp, openGen)
     runCatching {
       cameraManager.openCamera(
         targetId,
         object : CameraDevice.StateCallback() {
           override fun onOpened(camera: CameraDevice) {
             if (openingCameraId == targetId) openingCameraId = null
+            HalLogInspector.logCameraState(targetId, "OPENED", "openGen=$openGen currentGen=${openGeneration.get()}")
             if (openGen != openGeneration.get() || isClosing.get() || isAppPaused) {
               closingCameraDevice = camera
               runCatching { camera.close() }
@@ -843,6 +899,7 @@ class TucanaCameraEngine(
 
           override fun onClosed(camera: CameraDevice) {
             if (openingCameraId == targetId) openingCameraId = null
+            HalLogInspector.logCameraState(targetId, "CLOSED")
             if (closingCameraDevice === camera) {
               closingCameraDevice = null
             }
@@ -857,6 +914,7 @@ class TucanaCameraEngine(
 
           override fun onDisconnected(camera: CameraDevice) {
             if (openingCameraId == targetId) openingCameraId = null
+            HalLogInspector.logCameraState(targetId, "DISCONNECTED")
             if (cameraDevice === camera) cameraDevice = null
             previewSurfaceOwnerId = null
             closingCameraDevice = camera
@@ -873,6 +931,7 @@ class TucanaCameraEngine(
 
           override fun onError(camera: CameraDevice, error: Int) {
             if (openingCameraId == targetId) openingCameraId = null
+            HalLogInspector.logCameraState(targetId, "ERROR_$error", "isClosing=${isClosing.get()} openGenMatch=${openGen == openGeneration.get()}")
             if (cameraDevice === camera) cameraDevice = null
             previewSurfaceOwnerId = null
             closingCameraDevice = camera
@@ -906,7 +965,9 @@ class TucanaCameraEngine(
       )
     }.onFailure { err ->
       if (openingCameraId == targetId) openingCameraId = null
-      val isBusyException = (err as? android.hardware.camera2.CameraAccessException)?.reason in listOf(
+      val reasonCode = (err as? android.hardware.camera2.CameraAccessException)?.reason
+      HalLogInspector.logError(TAG, "openCamera($targetId) failed synchronously reason=$reasonCode", err)
+      val isBusyException = reasonCode in listOf(
         android.hardware.camera2.CameraAccessException.CAMERA_IN_USE,
         android.hardware.camera2.CameraAccessException.MAX_CAMERAS_IN_USE,
       )
@@ -956,6 +1017,7 @@ class TucanaCameraEngine(
     val r = Runnable {
       if (isClosing.get() || isAppPaused || expectedSessionGen != sessionGeneration.get()) return@Runnable
       if (!awaitingFirstFrame.getAndSet(false)) return@Runnable
+      HalLogInspector.logFirstFrame(activeId, FIRST_FRAME_WATCHDOG_MS, timedOut = true)
 
       if (activeId != "0" && activeId != "1") {
         Log.w(TAG, "Sensor $activeId timed out before delivering first frame (1.5s); seamless failover")
@@ -1136,6 +1198,13 @@ class TucanaCameraEngine(
                 zoomRatio = zoomSnap,
               )
               onStatusMessage(null)
+              HalLogInspector.logCaptureOutcome(
+                mode = modeSnap.name,
+                cameraId = activeId,
+                requestedDesc = "${captureSize.width}x${captureSize.height} YUV",
+                savedDesc = "uri=$uri",
+                success = uri != null,
+              )
               if (uri != null) {
                 onMediaSaved(uri, false)
               } else {
@@ -1144,6 +1213,7 @@ class TucanaCameraEngine(
             }
           }.onFailure { err ->
             Log.w(TAG, "108MP YUV encode failed: ${err.message}")
+            HalLogInspector.logError(TAG, "YUV save failed on id=$activeId", err)
             onStatusMessage(null)
             onError("Erreur encodage 108 MP")
           }
@@ -1170,6 +1240,13 @@ class TucanaCameraEngine(
               zoomRatio = zoomSnap,
             )
             onStatusMessage(null)
+            HalLogInspector.logCaptureOutcome(
+              mode = modeSnap.name,
+              cameraId = activeId,
+              requestedDesc = "${captureSize.width}x${captureSize.height} JPEG",
+              savedDesc = "bytes=${jpegBytes.size} uri=$uri",
+              success = uri != null,
+            )
             if (uri != null) {
               onMediaSaved(uri, false)
             } else {
@@ -1177,6 +1254,7 @@ class TucanaCameraEngine(
             }
           }.onFailure { err ->
             Log.w(TAG, "Background JPEG save failed: ${err.message}")
+            HalLogInspector.logError(TAG, "JPEG save failed on id=$activeId", err)
             onStatusMessage(null)
             onError("Erreur d'enregistrement JPEG")
           }
@@ -1235,6 +1313,15 @@ class TucanaCameraEngine(
       targets.add(aReader.surface)
     }
 
+    val opModeLabel = if (highResPlan.useQcfaSession) "OPMODE_QCFA(0x8009)" else "REGULAR"
+    val fmtName = if (captureFormat == ImageFormat.YUV_420_888) "YUV_420_888" else "JPEG"
+    val surfacesSummary = buildString {
+      append("Preview=${previewSize.width}x${previewSize.height}, ")
+      append("Still=${captureSize.width}x${captureSize.height}:$fmtName")
+      if (rawReader != null) append(", RAW")
+      if (portraitAnalysisReader != null) append(", PortraitSeg=320x240")
+    }
+
     fun handleSessionFailure() {
       if (useRaw && !rawFallbackDisabled) {
         rawFallbackDisabled = true
@@ -1245,7 +1332,7 @@ class TucanaCameraEngine(
         onStatusMessage(
           when (highRes108Tier) {
             1 -> "108 MP YUV HAL…"
-            2 -> "108 MP · Super-Résolution C++"
+            2 -> "108 MP · Streaming Kotlin"
             else -> "Repli 12 MP standard"
           }
         )
@@ -1260,8 +1347,11 @@ class TucanaCameraEngine(
       }
     }
 
+    sessionCreateStartMs = System.currentTimeMillis()
     val callback = object : CameraCaptureSession.StateCallback() {
       override fun onConfigured(session: CameraCaptureSession) {
+        val elapsed = (System.currentTimeMillis() - sessionCreateStartMs).coerceAtLeast(0L)
+        HalLogInspector.logSessionConfigure(activeId, opModeLabel, surfacesSummary, success = true, elapsedMs = elapsed)
         if (sGen != sessionGeneration.get() || isClosing.get() || isAppPaused || device != cameraDevice) {
           runCatching { session.close() }
           return
@@ -1273,6 +1363,15 @@ class TucanaCameraEngine(
       }
 
       override fun onConfigureFailed(session: CameraCaptureSession) {
+        val elapsed = (System.currentTimeMillis() - sessionCreateStartMs).coerceAtLeast(0L)
+        HalLogInspector.logSessionConfigure(
+          activeId,
+          opModeLabel,
+          surfacesSummary,
+          success = false,
+          elapsedMs = elapsed,
+          detail = "onConfigureFailed tier108=$highRes108Tier raw=$useRaw",
+        )
         if (sGen != sessionGeneration.get() || isClosing.get() || device != cameraDevice) return
         handleSessionFailure()
       }
@@ -1305,6 +1404,7 @@ class TucanaCameraEngine(
       }
     }.onFailure { err ->
       Log.w(TAG, "createCaptureSession synchronous failure: ${err.message}")
+      HalLogInspector.logError(TAG, "createCaptureSession($activeId) sync threw surfaces=[$surfacesSummary]", err)
       handleSessionFailure()
     }
   }

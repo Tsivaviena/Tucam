@@ -24,7 +24,6 @@ import com.example.camera.model.AspectRatioOption
 import com.example.camera.model.CameraMode
 import com.example.camera.model.PortraitBokehConfig
 import com.example.camera.portrait.PortraitSegmentationProcessor
-import com.example.camera.turbo.TucanaNativeSuite
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -56,27 +55,7 @@ class MediaStoreRepository(private val context: Context) {
 
     val ySize = width * height
     val nv21 = ByteArray(ySize + ySize / 2)
-    val yBuf = planes[0].buffer.duplicate().apply { rewind() }
-    val uBuf = planes[1].buffer.duplicate().apply { rewind() }
-    val vBuf = planes[2].buffer.duplicate().apply { rewind() }
-
-    val nativeOk = TucanaNativeSuite.yuv420ToNv21(
-      yPlane = yBuf,
-      uPlane = uBuf,
-      vPlane = vBuf,
-      width = width,
-      height = height,
-      yRowStride = planes[0].rowStride,
-      yPixelStride = planes[0].pixelStride,
-      uRowStride = planes[1].rowStride,
-      uPixelStride = planes[1].pixelStride,
-      vRowStride = planes[2].rowStride,
-      vPixelStride = planes[2].pixelStride,
-      outNv21 = nv21,
-    )
-    if (!nativeOk) {
-      kotlinYuv420ToNv21(yuvImage, nv21)
-    }
+    kotlinYuv420ToNv21(yuvImage, nv21)
     return nv21
   }
 
@@ -119,29 +98,9 @@ class MediaStoreRepository(private val context: Context) {
   ): Uri? {
     if (framesNv21.isEmpty()) return null
 
-    val frameCount = framesNv21.size.coerceAtMost(4)
     val ref = framesNv21[0]
-    val shiftsQuarterPx = IntArray(frameCount * 2)
-    val tmpShift = IntArray(4)
-
-    for (i in 1 until frameCount) {
-      val conf = TucanaNativeSuite.estimateGlobalShift(
-        refNv21 = ref,
-        movNv21 = framesNv21[i],
-        width = srcWidth,
-        height = srcHeight,
-        maxShift = 24,
-        outShiftDxDy = tmpShift,
-      )
-      if (conf >= 35) {
-        shiftsQuarterPx[i * 2] = tmpShift[2]
-        shiftsQuarterPx[i * 2 + 1] = tmpShift[3]
-      }
-    }
-
     val targetW = TARGET_108MP_W
     val targetH = TARGET_108MP_H
-    val framesArray = framesNv21.take(frameCount).toTypedArray()
 
     val resolver = context.contentResolver
     val values = ContentValues().apply {
@@ -155,39 +114,18 @@ class MediaStoreRepository(private val context: Context) {
 
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
     val encodedOk = try {
-      val nativeOk = resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-        TucanaNativeSuite.drizzle108MpToFd(
-          frames = framesArray,
-          shiftsQuarterPx = shiftsQuarterPx,
-          frameCount = frameCount,
+      resolver.openOutputStream(uri, "w")?.use { os ->
+        StreamingJpegEncoder.encodeNv21UpscaledToStream(
+          srcNv21 = ref,
           srcW = srcWidth,
           srcH = srcHeight,
           dstW = targetW,
           dstH = targetH,
-          sharpenStrength = 0.44f,
-          vibrantStrength = 0.65f,
-          jpegQuality = 95,
-          fd = pfd.fd,
+          quality = 94,
+          sharpenStrength = 0.38f,
+          output = os,
         )
       } ?: false
-
-      if (nativeOk) {
-        true
-      } else {
-        // Streaming zero-OOM Kotlin JFIF fallback also writes full 12032x9024 JPEG
-        resolver.openOutputStream(uri, "w")?.use { os ->
-          StreamingJpegEncoder.encodeNv21UpscaledToStream(
-            srcNv21 = ref,
-            srcW = srcWidth,
-            srcH = srcHeight,
-            dstW = targetW,
-            dstH = targetH,
-            quality = 94,
-            sharpenStrength = 0.36f,
-            output = os,
-          )
-        } ?: false
-      }
     } catch (t: Throwable) {
       Log.w(TAG, "108MP streaming encode failure: ${t.message}")
       false
@@ -226,18 +164,10 @@ class MediaStoreRepository(private val context: Context) {
     height: Int,
     orientationDegrees: Int,
     baseName: String,
-    mode: CameraMode = CameraMode.PHOTO,
-    zoomRatio: Float = 1.0f,
+    @Suppress("UNUSED_PARAMETER") mode: CameraMode = CameraMode.PHOTO,
+    @Suppress("UNUSED_PARAMETER") zoomRatio: Float = 1.0f,
     quality: Int = 96,
   ): Uri? {
-    when {
-      mode == CameraMode.NIGHT -> TucanaNativeSuite.processNightNv21(nv21, width, height, 0.88f)
-      mode != CameraMode.PRO -> TucanaNativeSuite.toneMapHdrNv21(nv21, width, height, 0.62f)
-    }
-    if (zoomRatio >= 2.0f && width <= 4200) {
-      TucanaNativeSuite.enhanceTeleNv21(nv21, width, height, zoomRatio)
-    }
-
     val outStream = ByteArrayOutputStream((width * height / 6).coerceIn(256_000, 32_000_000))
     val compressed = YuvImage(nv21, ImageFormat.NV21, width, height, null)
       .compressToJpeg(Rect(0, 0, width, height), quality, outStream)
@@ -300,15 +230,14 @@ class MediaStoreRepository(private val context: Context) {
     fullScreenAspect: Float? = null,
     portraitBokeh: PortraitBokehConfig? = null,
     segmentationProcessor: PortraitSegmentationProcessor? = null,
-    enableLeicaVibrant: Boolean = true,
-    zoomRatio: Float = 1.0f,
+    @Suppress("UNUSED_PARAMETER") enableLeicaVibrant: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") zoomRatio: Float = 1.0f,
   ): Uri? {
     val needsCrop = targetAspectRatio != AspectRatioOption.RATIO_4_3
     val needsBokeh = portraitBokeh != null && portraitBokeh.fNumber < 15.5f
-    val applyLeicaNative = enableLeicaVibrant && TucanaNativeSuite.isEngineLoaded(TucanaNativeSuite.ENGINE_HDR)
 
-    val exifSnapshot = if (needsCrop || needsBokeh || applyLeicaNative) readExifSnapshot(bytes) else null
-    val processed = if (needsCrop || needsBokeh || applyLeicaNative) {
+    val exifSnapshot = if (needsCrop || needsBokeh) readExifSnapshot(bytes) else null
+    val processed = if (needsCrop || needsBokeh) {
       processJpegBytes(
         bytes = bytes,
         targetAspectRatio = targetAspectRatio,
@@ -316,8 +245,6 @@ class MediaStoreRepository(private val context: Context) {
         portraitBokeh = if (needsBokeh) portraitBokeh else null,
         orientation = exifSnapshot?.orientation ?: ExifInterface.ORIENTATION_NORMAL,
         segmentationProcessor = segmentationProcessor,
-        applyLeicaVibrant = applyLeicaNative,
-        zoomRatio = zoomRatio,
       )
     } else {
       ProcessResult(bytes = bytes, normalizedToUpright = false)
@@ -431,8 +358,6 @@ class MediaStoreRepository(private val context: Context) {
     portraitBokeh: PortraitBokehConfig?,
     orientation: Int,
     segmentationProcessor: PortraitSegmentationProcessor?,
-    applyLeicaVibrant: Boolean,
-    zoomRatio: Float,
   ): ProcessResult {
     return runCatching {
       val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -441,10 +366,8 @@ class MediaStoreRepository(private val context: Context) {
       val rawH = boundsOpts.outHeight
       if (rawW <= 0 || rawH <= 0) return ProcessResult(bytes, false)
 
-      // Skip full-bitmap RGBA Leica pass on massive 108MP HAL JPEGs to keep memory low
-      val shouldRunLeicaBitmap = applyLeicaVibrant && rawW < 10000 && rawH < 10000
       val needsCrop = targetAspectRatio != AspectRatioOption.RATIO_4_3
-      if (!needsCrop && portraitBokeh == null && !shouldRunLeicaBitmap) {
+      if (!needsCrop && portraitBokeh == null) {
         return ProcessResult(bytes, false)
       }
 
@@ -499,15 +422,6 @@ class MediaStoreRepository(private val context: Context) {
           },
         )
       } ?: return ProcessResult(bytes, false)
-
-      if (shouldRunLeicaBitmap) {
-        val detail = if (zoomRatio >= 2.0f) 0.34f else 0.22f
-        TucanaNativeSuite.enhanceBitmapLeicaVibrant(
-          bitmap = decoded,
-          toneStrength = 0.68f,
-          detailBoost = detail,
-        )
-      }
 
       var normalizedToUpright = false
       if (portraitBokeh != null) {
@@ -592,12 +506,12 @@ class MediaStoreRepository(private val context: Context) {
         }
       }
 
-      // High-res 1280px blur plane + 4-pass float32 Gaussian in libtucana_bokeh.so = zero pixelation
+      // High-res 1280px blur plane + 3-pass pure-Kotlin separable blur
       val maxDim = max(uprightBitmap.width, uprightBitmap.height)
       val dsFactor = max(2, maxDim / 1280)
       val blurW = (uprightBitmap.width / dsFactor).coerceAtLeast(192)
       val blurH = (uprightBitmap.height / dsFactor).coerceAtLeast(192)
-      val blurRadiusPx = (strength * 15.0f).roundToInt().coerceIn(5, 68)
+      val blurRadiusPx = (strength * 12.0f).roundToInt().coerceIn(4, 32)
 
       val workBlur = Bitmap.createScaledBitmap(uprightBitmap, blurW, blurH, true)
         .let { bmp ->
@@ -605,10 +519,7 @@ class MediaStoreRepository(private val context: Context) {
           else bmp.copy(Bitmap.Config.ARGB_8888, true).also { bmp.recycle() }
         }
 
-      val nativeBlurred = TucanaNativeSuite.blurBitmapRgba(workBlur, blurRadiusPx, passes = 4)
-      if (!nativeBlurred) {
-        kotlinBoxBlurInPlace(workBlur, blurRadiusPx)
-      }
+      kotlinBoxBlurInPlace(workBlur, blurRadiusPx)
 
       val fullBlur = Bitmap.createScaledBitmap(workBlur, uprightBitmap.width, uprightBitmap.height, true)
       workBlur.recycle()
@@ -619,16 +530,7 @@ class MediaStoreRepository(private val context: Context) {
         uprightBitmap.copy(Bitmap.Config.ARGB_8888, true).also { uprightBitmap.recycle() }
       }
 
-      val nativeComposited = TucanaNativeSuite.compositeBokeh(
-        sharpBitmap = mutableSharp,
-        blurBitmap = fullBlur,
-        maskArray = maskFloats,
-        maskWidth = maskW,
-        maskHeight = maskH,
-      )
-      if (!nativeComposited) {
-        kotlinCompositeBokeh(mutableSharp, fullBlur, maskFloats, maskW, maskH)
-      }
+      kotlinCompositeBokeh(mutableSharp, fullBlur, maskFloats, maskW, maskH)
       fullBlur.recycle()
       mutableSharp
     }.getOrElse { uprightBitmap }

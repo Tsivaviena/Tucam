@@ -29,12 +29,15 @@ import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
@@ -122,6 +125,8 @@ fun SettingsSheet(
   onSelectTheme: (AppThemeMode) -> Unit,
   onSelectProFormat: (ProOutputFormat) -> Unit,
   onSelectVideoQuality: (VideoQualityOption) -> Unit,
+  onRunHalAudit: () -> Unit,
+  onRequestAllFilesAccess: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   BackHandler(enabled = true, onBack = onDismiss)
@@ -178,20 +183,20 @@ fun SettingsSheet(
               style = MaterialTheme.typography.labelMedium,
               color = palette.secondaryInk,
             )
-            val engineReady = state.nativeLoadedCount >= state.nativeTotalCount
+            val sensorCount = state.capabilities.availableIds.size
             Row(
               modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .background(palette.controlWell)
                 .padding(horizontal = 8.dp, vertical = 3.dp)
-                .testTag("settings_native_status_pill"),
+                .testTag("settings_kotlin_status_pill"),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Box(
                 modifier = Modifier
                   .size(6.dp)
                   .clip(CircleShape)
-                  .background(if (engineReady) palette.subtleSage else palette.secondaryInk),
+                  .background(palette.subtleSage),
               )
               Spacer(modifier = Modifier.width(5.dp))
               Icon(
@@ -202,7 +207,11 @@ fun SettingsSheet(
               )
               Spacer(modifier = Modifier.width(4.dp))
               Text(
-                text = "${state.nativeLoadedCount}/${state.nativeTotalCount}",
+                text = if (sensorCount > 0) {
+                  "${stringResource(R.string.settings_kotlin_badge)} · $sensorCount IDs"
+                } else {
+                  stringResource(R.string.settings_kotlin_badge)
+                },
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
                 color = palette.secondaryInk,
@@ -373,6 +382,62 @@ fun SettingsSheet(
         }
       }
 
+      Spacer(modifier = Modifier.height(20.dp))
+
+      GroupSectionLabel(text = stringResource(R.string.settings_section_diagnostics), palette = palette)
+      GroupedOpaqueCard(palette = palette) {
+        val logStatus = state.halLogStatus
+        val logSubtitle = buildString {
+          append(logStatus.activeDirectory)
+          if (logStatus.activeFileName.isNotBlank()) {
+            append("/")
+            append(logStatus.activeFileName)
+          }
+          if (logStatus.discoveredIdsSummary.isNotBlank()) {
+            append("\n")
+            append(logStatus.discoveredIdsSummary)
+          }
+        }
+
+        GroupedActionRow(
+          icon = Icons.Outlined.Description,
+          title = if (logStatus.isMirrorFallback) {
+            stringResource(R.string.settings_hal_storage_grant_title)
+          } else {
+            stringResource(R.string.settings_hal_storage_active_title)
+          },
+          subtitle = if (logStatus.isMirrorFallback) {
+            "${stringResource(R.string.settings_hal_storage_grant_subtitle)}\n$logSubtitle"
+          } else {
+            logSubtitle
+          },
+          trailingBadge = if (logStatus.isMirrorFallback) "Autoriser" else "Actif",
+          trailingIcon = Icons.Outlined.FolderOpen,
+          isPositive = !logStatus.isMirrorFallback,
+          palette = palette,
+          onClick = if (logStatus.isMirrorFallback) onRequestAllFilesAccess else onRunHalAudit,
+          modifier = Modifier.testTag("settings_hal_storage_row"),
+        )
+
+        HorizontalDivider(
+          modifier = Modifier.padding(start = 60.dp, end = 16.dp),
+          thickness = 0.7.dp,
+          color = palette.hairline,
+        )
+
+        GroupedActionRow(
+          icon = Icons.Outlined.Refresh,
+          title = stringResource(R.string.settings_hal_audit_title),
+          subtitle = stringResource(R.string.settings_hal_audit_subtitle),
+          trailingBadge = logStatus.lastAuditTime ?: "Audit",
+          trailingIcon = null,
+          isPositive = false,
+          palette = palette,
+          onClick = onRunHalAudit,
+          modifier = Modifier.testTag("settings_rerun_hal_audit"),
+        )
+      }
+
       Spacer(modifier = Modifier.height(28.dp))
     }
   }
@@ -507,6 +572,81 @@ private fun GroupedOptionRow(
           modifier = Modifier.size(14.dp),
         )
       }
+    }
+  }
+}
+
+@Composable
+private fun GroupedActionRow(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  trailingBadge: String,
+  trailingIcon: ImageVector?,
+  isPositive: Boolean,
+  palette: SettingsPalette,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier = modifier
+      .fillMaxWidth()
+      .minimumInteractiveComponentSize()
+      .background(palette.cardSurface)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = 14.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    NeutralIconTile(icon = icon, active = true, palette = palette)
+    Spacer(modifier = Modifier.width(12.dp))
+
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Medium,
+        color = palette.primaryInk,
+      )
+      Spacer(modifier = Modifier.height(2.dp))
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = palette.secondaryInk,
+      )
+    }
+
+    Spacer(modifier = Modifier.width(10.dp))
+
+    Row(
+      modifier = Modifier
+        .clip(RoundedCornerShape(8.dp))
+        .background(palette.controlWell)
+        .padding(horizontal = 9.dp, vertical = 5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      if (isPositive) {
+        Box(
+          modifier = Modifier
+            .size(6.dp)
+            .clip(CircleShape)
+            .background(palette.subtleSage),
+        )
+      }
+      if (trailingIcon != null) {
+        Icon(
+          imageVector = trailingIcon,
+          contentDescription = null,
+          tint = palette.primaryInk,
+          modifier = Modifier.size(13.dp),
+        )
+      }
+      Text(
+        text = trailingBadge,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Medium,
+        color = palette.primaryInk,
+      )
     }
   }
 }

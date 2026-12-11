@@ -40,6 +40,10 @@ object CameraCharacteristicsHelper {
 
   fun isCameraBlocked(id: String): Boolean = blockedIdsCache.contains(id)
 
+  fun unblockCamera(id: String) {
+    blockedIdsCache.remove(id)
+  }
+
   fun clearBlockedCache() {
     blockedIdsCache.clear()
   }
@@ -299,7 +303,7 @@ object CameraCharacteristicsHelper {
   fun format108MpPlanLabel(plan: HighRes108Plan): String {
     return when {
       plan.size.width >= 12000 -> "108 MP · HAL (12032×9024)"
-      plan.useSuperResBurst -> "108 MP · SR C++ (12032×9024)"
+      plan.useSuperResBurst -> "108 MP · Kotlin (12032×9024)"
       else -> formatResolutionLabel(plan.size)
     }
   }

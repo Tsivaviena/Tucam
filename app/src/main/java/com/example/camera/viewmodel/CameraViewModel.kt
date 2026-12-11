@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.camera.data.MediaStoreRepository
 import com.example.camera.data.SettingsRepository
+import com.example.camera.diagnostics.HalLogInspector
 import com.example.camera.engine.CameraCharacteristicsHelper
 import com.example.camera.engine.TucanaCameraEngine
 import com.example.camera.model.AppThemeMode
@@ -22,7 +23,7 @@ import com.example.camera.model.ProParameters
 import com.example.camera.model.TimerOption
 import com.example.camera.model.TucanaLens
 import com.example.camera.model.VideoQualityOption
-import com.example.camera.turbo.TucanaNativeSuite
+import com.example.camera.turbo.TucanaKotlinPipeline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,11 +36,12 @@ import kotlinx.coroutines.launch
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
   private val settingsRepo = SettingsRepository(application)
   private val mediaRepo = MediaStoreRepository(application)
+  private val privAppFlag = isRunningAsPrivilegedSystemApp(application)
 
   private val _uiState = MutableStateFlow(
     CameraUiState(
-      isPrivApp = isRunningAsPrivilegedSystemApp(application),
-      nativeTotalCount = TucanaNativeSuite.totalCount,
+      isPrivApp = privAppFlag,
+      halLogStatus = HalLogInspector.status.value,
     )
   )
   val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -57,6 +59,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   private val engine = TucanaCameraEngine(
     context = application,
     mediaRepo = mediaRepo,
+    isPrivApp = privAppFlag,
     onCapabilitiesUpdated = { caps ->
       _uiState.update { it.copy(capabilities = caps) }
     },
@@ -109,12 +112,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   )
 
   init {
-    TucanaNativeSuite.ensureInitialized(application)
-    _uiState.update {
-      it.copy(
-        nativeLoadedCount = TucanaNativeSuite.loadedCount,
-        nativeTotalCount = TucanaNativeSuite.totalCount,
-      )
+    HalLogInspector.init(application)
+    HalLogInspector.installCrashHandler()
+
+    viewModelScope.launch {
+      HalLogInspector.status.collect { logStatus ->
+        _uiState.update { it.copy(halLogStatus = logStatus) }
+      }
     }
 
     viewModelScope.launch(Dispatchers.IO) {
@@ -148,8 +152,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun onAppResumed() {
+    HalLogInspector.refreshStorageTarget()
     engine.onAppResumed()
     syncEngineConfig()
+  }
+
+  fun runHalAuditNow() {
+    HalLogInspector.refreshStorageTarget()
+    engine.triggerHalAudit("MANUAL_SETTINGS")
   }
 
   fun recoverStreamIfStalled() {
@@ -202,12 +212,19 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       lastRearLens = lens
     }
 
+    // Always unblock a manually requested lens so the user can test & log its real HAL status
+    CameraCharacteristicsHelper.unblockCamera(lens.physicalId)
+
     val stateSnapshot = _uiState.value
     val caps = stateSnapshot.capabilities
     val idsKnown = caps.availableIds.isNotEmpty()
-    val physAvailable = !idsKnown ||
-      (lens.physicalId in caps.availableIds && !CameraCharacteristicsHelper.isCameraBlocked(lens.physicalId))
+    val physAvailable = !idsKnown || lens.physicalId in caps.availableIds
     val auxBlocked = !physAvailable && lens != TucanaLens.MAIN && lens != TucanaLens.SELFIE
+
+    HalLogInspector.logEvent(
+      "UI_LENS_TAP",
+      "user tapped ${lens.shortLabel} (physId=${lens.physicalId}, physAvailable=$physAvailable, knownIds=${caps.availableIds})",
+    )
 
     _uiState.update { state ->
       val nextMode = when {
@@ -220,9 +237,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       val targetZoom = if (nextMode == CameraMode.PRO) 1.0f else lens.defaultZoomRatio
       val banner = when {
         auxBlocked && (lens == TucanaLens.TELE_2X || lens == TucanaLens.TELE_5X) ->
-          "Téléobjectif ${lens.shortLabel} → zoom numérique sur capteur principal"
+          "Téléobjectif ${lens.shortLabel} non exposé → zoom numérique"
         auxBlocked ->
-          "Capteur ${lens.shortLabel} bloqué (installez le module Magisk Tucam)"
+          "Capteur ${lens.shortLabel} absent de cameraIdList (voir /sdcard/CAMERA/LOG)"
         else -> null
       }
       state.copy(
@@ -247,7 +264,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
       viewModelScope.launch {
         delay(2200L)
         _uiState.update { s ->
-          if (s.statusBanner?.contains("bloqué") == true ||
+          if (s.statusBanner?.contains("absent") == true ||
             s.statusBanner?.contains("numérique") == true
           ) {
             s.copy(statusBanner = null)
@@ -303,7 +320,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val has2x = (!idsKnown || "2" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("2")
     val has5x = (!idsKnown || "5" in ids) && !CameraCharacteristicsHelper.isCameraBlocked("5")
 
-    val nextLens = TucanaNativeSuite.selectPhysicalLensForZoom(
+    val nextLens = TucanaKotlinPipeline.selectPhysicalLensForZoom(
       zoomRatio = clamped,
       currentLens = state.selectedLens,
       hasUw = hasUw,
@@ -346,7 +363,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
           capabilities = latest.capabilities,
         )
         val settledZoom = latest.zoomRatio.coerceIn(settledBounds.start, settledBounds.endInclusive)
-        val settledLens = TucanaNativeSuite.selectPhysicalLensForZoom(
+        val settledLens = TucanaKotlinPipeline.selectPhysicalLensForZoom(
           zoomRatio = settledZoom,
           currentLens = latest.selectedLens,
           hasUw = hasUw,

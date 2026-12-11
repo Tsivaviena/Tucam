@@ -14,8 +14,7 @@ import kotlin.math.sqrt
 /**
  * Pure-Kotlin ITU-T T.81 Baseline 4:2:0 JFIF Streaming JPEG Encoder.
  * Uses <4 MB RAM even for 12032x9024 (108 MP) by streaming 16-row MCU strips directly
- * to an OutputStream — acting as both an OOM-free 108MP fallback when native libs are absent
- * and a verifiable reference implementation for the C++ encoder in libtucana_remosaic.so.
+ * to an OutputStream without OOM.
  */
 object StreamingJpegEncoder {
 

@@ -22,14 +22,6 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Accept Android SDK licenses & install NDK/CMake for arm64 native libs
-        run: |
-          SDK_MANAGER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1)
-          if [ -n "$SDK_MANAGER" ]; then
-            yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
-            yes | "$SDK_MANAGER" "ndk;27.2.12479018" "cmake;3.22.1"
-          fi
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -62,14 +54,15 @@ jobs:
           mkdir -p dist/magisk-stage
           cp -r magisk-module/* dist/magisk-stage/
           rm -f dist/magisk-stage/system/priv-app/Tucam/.gitkeep
-          mkdir -p dist/magisk-stage/system/priv-app/Tucam/lib/arm64
 
           cp app/build/outputs/apk/debug/app-debug.apk dist/Tucam.apk
           cp app/build/outputs/apk/debug/app-debug.apk dist/magisk-stage/system/priv-app/Tucam/Tucam.apk
-          unzip -jo app/build/outputs/apk/debug/app-debug.apk "lib/arm64-v8a/*.so" -d dist/magisk-stage/system/priv-app/Tucam/lib/arm64/ || true
 
           chmod 0755 dist/magisk-stage/META-INF/com/google/android/update-binary
           chmod 0755 dist/magisk-stage/customize.sh
+          if [ -f dist/magisk-stage/service.sh ]; then
+            chmod 0755 dist/magisk-stage/service.sh
+          fi
 
           (cd dist/magisk-stage && zip -r9 ../Tucam-Magisk-tucana.zip .)
           rm -rf dist/magisk-stage

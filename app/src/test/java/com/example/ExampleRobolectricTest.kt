@@ -4,14 +4,13 @@ import android.content.Context
 import android.graphics.ImageFormat
 import android.util.Size
 import androidx.test.core.app.ApplicationProvider
+import com.example.camera.diagnostics.HalLogInspector
 import com.example.camera.engine.CameraCharacteristicsHelper
 import com.example.camera.model.CameraMode
 import com.example.camera.model.CameraUiState
 import com.example.camera.model.ProOutputFormat
 import com.example.camera.model.SensorCapabilities
 import com.example.camera.model.TucanaLens
-import com.example.camera.turbo.TucanaNativeSuite
-import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -57,30 +56,22 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `tucana native suite initializes and falls back safely without external so`() {
+  fun `hal log inspector formats crash reports with live camera snapshot and events`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    val loaded = TucanaNativeSuite.ensureInitialized(context)
-    assertFalse(loaded)
-    assertEquals(0, TucanaNativeSuite.loadedCount)
-    assertEquals(10, TucanaNativeSuite.totalCount)
+    HalLogInspector.init(context)
+    HalLogInspector.updateSnapshot {
+      it.copy(activeCameraId = "5", mode = "PHOTO", lens = "5(id=5)", zoomRatio = 5.0f, sessionState = "OPENED")
+    }
+    HalLogInspector.logEvent("TEST_TAG", "Simulated lens probe id=5")
 
-    val dummy = ByteBuffer.allocateDirect(16)
-    val out = ByteArray(24)
-    val yuvOk = TucanaNativeSuite.yuv420ToNv21(
-      yPlane = dummy,
-      uPlane = dummy,
-      vPlane = dummy,
-      width = 4,
-      height = 4,
-      yRowStride = 4,
-      yPixelStride = 1,
-      uRowStride = 2,
-      uPixelStride = 1,
-      vRowStride = 2,
-      vPixelStride = 1,
-      outNv21 = out,
+    val report = HalLogInspector.buildCrashReport(
+      Thread.currentThread(),
+      IllegalStateException("Simulated HAL error on sensor 5"),
     )
-    assertFalse(yuvOk)
+    assertTrue(report.contains("TUCAM FATAL CRASH REPORT"))
+    assertTrue(report.contains("id=5"))
+    assertTrue(report.contains("Simulated HAL error on sensor 5"))
+    assertTrue(report.contains("Simulated lens probe id=5"))
   }
 
   @Test
@@ -120,7 +111,7 @@ class ExampleRobolectricTest {
     assertEquals(ImageFormat.YUV_420_888, tier2.imageFormat)
     assertFalse(tier2.useQcfaSession)
     assertTrue(tier2.useSuperResBurst)
-    assertEquals("108 MP · SR C++ (12032×9024)", CameraCharacteristicsHelper.format108MpPlanLabel(tier2))
+    assertEquals("108 MP · Kotlin (12032×9024)", CameraCharacteristicsHelper.format108MpPlanLabel(tier2))
 
     assertEquals(4032, tier3.size.width)
     assertEquals(3024, tier3.size.height)

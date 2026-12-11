@@ -3,6 +3,7 @@ package com.example.camera.model
 import android.net.Uri
 import android.util.Range
 import android.util.Size
+import com.example.camera.diagnostics.HalLogStatus
 
 enum class CameraMode(val label: String) {
   PRO("PRO"),
@@ -120,13 +121,6 @@ data class SensorCapabilities(
   val activeHighResLabel: String? = null,
 )
 
-data class TurboFrameMetrics(
-  val libraryLoaded: Boolean = false,
-  val librarySource: String? = null,
-  val histogramBins: List<Float> = emptyList(),
-  val peakingPoints: List<Pair<Float, Float>> = emptyList(),
-)
-
 data class AppSettings(
   val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
   val proOutputFormat: ProOutputFormat = ProOutputFormat.RAW_AND_JPEG,
@@ -162,9 +156,8 @@ data class CameraUiState(
   val focusPointNormalized: Pair<Float, Float>? = null,
   val isEvAdjusting: Boolean = false,
   val isLensSwitching: Boolean = false,
-  val nativeLoadedCount: Int = 0,
-  val nativeTotalCount: Int = 10,
   val isPrivApp: Boolean = false,
+  val halLogStatus: HalLogStatus = HalLogStatus(),
   val isSettingsOpen: Boolean = false,
   val cameraError: String? = null,
 ) {
