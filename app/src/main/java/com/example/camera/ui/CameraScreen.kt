@@ -159,8 +159,13 @@ fun CameraScreen(
   }
 
   LaunchedEffect(hasCameraPermission) {
-    if (hasCameraPermission && HalLogInspector.isStartupStoragePromptNeeded(context)) {
-      showStartupStorageDialog = true
+    if (hasCameraPermission) {
+      val needed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        HalLogInspector.isStartupStoragePromptNeeded(context)
+      }
+      if (needed) {
+        showStartupStorageDialog = true
+      }
     }
   }
 

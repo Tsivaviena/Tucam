@@ -11,7 +11,9 @@ import com.example.camera.model.AppThemeMode
 import com.example.camera.model.ProOutputFormat
 import com.example.camera.model.VideoQualityOption
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.tucamDataStore: DataStore<Preferences> by preferencesDataStore(name = "tucam_prefs")
 
@@ -22,7 +24,15 @@ class SettingsRepository(private val context: Context) {
     val VIDEO_QUALITY = stringPreferencesKey("video_quality")
   }
 
-  val settingsFlow: Flow<AppSettings> = context.tucamDataStore.data.map { prefs ->
+  val settingsFlow: Flow<AppSettings> = context.tucamDataStore.data
+    .catch { err ->
+      if (err is IOException) {
+        emit(androidx.datastore.preferences.core.emptyPreferences())
+      } else {
+        throw err
+      }
+    }
+    .map { prefs ->
     val theme = prefs[Keys.THEME_MODE]
       ?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
       ?: AppThemeMode.SYSTEM

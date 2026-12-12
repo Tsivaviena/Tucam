@@ -6,7 +6,7 @@ import com.example.camera.diagnostics.HalLogInspector
 class TucamApplication : Application() {
   override fun onCreate() {
     super.onCreate()
-    HalLogInspector.init(this)
     HalLogInspector.installCrashHandler()
+    runCatching { HalLogInspector.init(this) }
   }
 }

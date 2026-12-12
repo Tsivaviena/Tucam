@@ -73,8 +73,14 @@ object HalLogInspector {
   private val initialized = AtomicBoolean(false)
   private val crashHandlerInstalled = AtomicBoolean(false)
   private val priorHistoryMerged = AtomicBoolean(false)
-  private val lineTimeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
-  private val fullTimeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+  private val lineTimeFmt = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
+  private val fullTimeFmt = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US) }
+
+  private fun formatLineTime(date: Date = Date()): String =
+    lineTimeFmt.get()?.format(date) ?: ""
+
+  private fun formatFullTime(date: Date = Date()): String =
+    fullTimeFmt.get()?.format(date) ?: ""
 
   @Volatile
   private var appContext: Context? = null
@@ -120,7 +126,7 @@ object HalLogInspector {
     val header = buildString {
       appendLine("")
       appendLine("════════════════════════════════════════════════════════════════════════")
-      appendLine("SESSION START : ${fullTimeFmt.format(Date())} | Tucam v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+      appendLine("SESSION START : ${formatFullTime()} | Tucam v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
       appendLine("Runtime Mode  : Pure Kotlin (0 .so native libs) | pkg=${app.packageName}")
       appendLine("════════════════════════════════════════════════════════════════════════")
     }
@@ -128,7 +134,7 @@ object HalLogInspector {
       fullBuffer.append(header)
     }
 
-    ioExecutor.execute {
+    submitIo {
       resolveTargetFileLocked(app, replayHistory = true)
       appendLineLocked(
         "INIT",
@@ -182,7 +188,7 @@ object HalLogInspector {
       .apply()
     treeRootUri = treeUri
     treeSessionDocUri = null
-    ioExecutor.execute {
+    submitIo {
       resolveTargetFileLocked(app, replayHistory = true)
       appendLineLocked("STORAGE_TREE", "Persisted internal storage folder URI: $treeUri")
     }
@@ -218,7 +224,7 @@ object HalLogInspector {
 
   fun refreshStorageTarget() {
     val app = appContext ?: return
-    ioExecutor.execute {
+    submitIo {
       val hadAllFiles = _status.value.hasAllFilesAccess
       val nowAllFiles = checkAllFilesAccess()
       resolveTargetFileLocked(app, replayHistory = !hadAllFiles && nowAllFiles)
@@ -249,7 +255,7 @@ object HalLogInspector {
   }
 
   fun recordSensorStatus(cameraId: String, statusNote: String) {
-    sensorRuntimeNotes[cameraId] = "${lineTimeFmt.format(Date())} $statusNote"
+    sensorRuntimeNotes[cameraId] = "${formatLineTime()} $statusNote"
   }
 
   fun logEvent(tag: String, message: String) {
@@ -344,7 +350,7 @@ object HalLogInspector {
     isPrivApp: Boolean,
     triggerReason: String = "STARTUP",
   ) {
-    ioExecutor.execute {
+    submitIo {
       val app = appContext
       if (app != null) {
         resolveTargetFileLocked(app, replayHistory = false)
@@ -354,7 +360,7 @@ object HalLogInspector {
       _status.update {
         it.copy(
           discoveredIdsSummary = report.summary,
-          lastAuditTime = lineTimeFmt.format(Date()),
+          lastAuditTime = formatLineTime(),
         )
       }
     }
@@ -367,7 +373,7 @@ object HalLogInspector {
       appendLine("")
       appendLine("========================================================================")
       appendLine("TUCAM FATAL CRASH REPORT")
-      appendLine("Timestamp     : ${fullTimeFmt.format(Date())}")
+      appendLine("Timestamp     : ${formatFullTime()}")
       appendLine("App Version   : ${BuildConfig.VERSION_NAME} (code=${BuildConfig.VERSION_CODE})")
       appendLine("Device        : ${Build.MANUFACTURER} ${Build.MODEL} (device=${Build.DEVICE}, hw=${Build.HARDWARE})")
       appendLine("Android       : ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.DISPLAY}")
@@ -430,7 +436,7 @@ object HalLogInspector {
     val reportText = buildString {
       appendLine("")
       appendLine("==================== TUCAM HAL & 6-LENS AUDIT ($triggerReason) ====================")
-      appendLine("Timestamp         : ${fullTimeFmt.format(Date())}")
+      appendLine("Timestamp         : ${formatFullTime()}")
       appendLine("Package / PrivApp : ${context?.packageName ?: "com.android.camera"} | isPrivApp=$isPrivApp | Native(.so)=$nativeLibsCount")
       appendLine("Storage Target    : ${storageState.activeDirectory}/$UNIFIED_LOG_FILE_NAME (allFiles=${checkAllFilesAccess()}, safTree=${storageState.hasTreeAccess}, mirror=${storageState.isMirrorFallback})")
       appendLine("Device / ROM      : ${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL} (device=${Build.DEVICE}, board=${Build.BOARD})")
@@ -671,8 +677,20 @@ object HalLogInspector {
     }.getOrDefault("")
   }
 
+  private fun submitIo(block: () -> Unit) {
+    runCatching {
+      ioExecutor.execute {
+        runCatching(block).onFailure { err ->
+          Log.w(TAG, "HalLogInspector background task failed: ${err.message}")
+        }
+      }
+    }.onFailure { err ->
+      Log.w(TAG, "HalLogInspector executor rejected task: ${err.message}")
+    }
+  }
+
   private fun enqueueLine(tag: String, message: String) {
-    val line = "${lineTimeFmt.format(Date())} [$tag] $message"
+    val line = "${formatLineTime()} [$tag] $message"
     Log.d(TAG, line)
     val snippet: String
     synchronized(ringBuffer) {
@@ -685,13 +703,13 @@ object HalLogInspector {
       appendToFullBuffer(line + "\n")
       return
     }
-    ioExecutor.execute {
+    submitIo {
       writeRawTextLocked("$line\n")
     }
   }
 
   private fun appendLineLocked(tag: String, message: String) {
-    val line = "${lineTimeFmt.format(Date())} [$tag] $message"
+    val line = "${formatLineTime()} [$tag] $message"
     val snippet: String
     synchronized(ringBuffer) {
       if (ringBuffer.size >= MAX_RING_LINES) ringBuffer.removeFirst()
@@ -792,12 +810,14 @@ object HalLogInspector {
       }
     }
 
-    val latch = CountDownLatch(1)
-    runCatching {
-      ioExecutor.execute {
-        latch.countDown()
+    if (Thread.currentThread().name != "TucamHalLogWriter") {
+      val latch = CountDownLatch(1)
+      runCatching {
+        ioExecutor.execute {
+          latch.countDown()
+        }
+        latch.await(600L, TimeUnit.MILLISECONDS)
       }
-      latch.await(600L, TimeUnit.MILLISECONDS)
     }
   }
 
@@ -830,6 +850,10 @@ object HalLogInspector {
     val extDir = context.getExternalFilesDir(null)?.let { File(it, RELATIVE_SUBDIR) }
     if (extDir != null && ensureWritableDir(extDir)) {
       return File(extDir, UNIFIED_LOG_FILE_NAME)
+    }
+    val internalDir = File(context.filesDir, RELATIVE_SUBDIR)
+    if (ensureWritableDir(internalDir)) {
+      return File(internalDir, UNIFIED_LOG_FILE_NAME)
     }
     return null
   }
@@ -882,6 +906,7 @@ object HalLogInspector {
     return runCatching {
       val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
       val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+      var existingDocUri: Uri? = null
       runCatching {
         context.contentResolver.query(
           childrenUri,
@@ -896,14 +921,17 @@ object HalLogInspector {
           while (cursor.moveToNext()) {
             val docId = cursor.getString(0)
             val displayName = cursor.getString(1)
-            if (displayName == fileName) {
-              return@runCatching DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            if (displayName == fileName && !docId.isNullOrBlank()) {
+              existingDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+              break
             }
           }
         }
       }
-      val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-      DocumentsContract.createDocument(context.contentResolver, parentDocUri, "text/plain", fileName)
+      existingDocUri ?: run {
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        DocumentsContract.createDocument(context.contentResolver, parentDocUri, "text/plain", fileName)
+      }
     }.getOrNull()
   }
 

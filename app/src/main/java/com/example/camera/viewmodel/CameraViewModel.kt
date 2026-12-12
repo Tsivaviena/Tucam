@@ -122,8 +122,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
   )
 
   init {
-    HalLogInspector.init(application)
     HalLogInspector.installCrashHandler()
+    HalLogInspector.init(application)
 
     viewModelScope.launch {
       HalLogInspector.status.collect { logStatus ->

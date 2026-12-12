@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.graphics.ImageFormat
 import android.util.Size
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.core.app.ApplicationProvider
 import com.example.camera.diagnostics.HalLogInspector
 import com.example.camera.engine.CameraCharacteristicsHelper
@@ -297,5 +298,75 @@ class ExampleRobolectricTest {
   fun `hal log inspector uses single unified diagnostics file name`() {
     assertEquals("tucam_diagnostics.log", HalLogInspector.UNIFIED_LOG_FILE_NAME)
     assertEquals("tucam_diagnostics.txt", HalLogInspector.getSuggestedExportFileName())
+  }
+
+  @Test
+  fun `hal log inspector concurrent multi-thread formatting and crash report never throw`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    HalLogInspector.installCrashHandler()
+    HalLogInspector.init(context)
+
+    val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+    val threads = (0 until 6).map { workerIdx ->
+      Thread {
+        runCatching {
+          repeat(30) { i ->
+            HalLogInspector.recordSensorStatus((workerIdx % 6).toString(), "STEP_$i")
+            HalLogInspector.logEvent("STRESS_$workerIdx", "Concurrent entry $i")
+          }
+        }.onFailure { errors.add(it) }
+      }.apply { start() }
+    }
+    threads.forEach { it.join(3000L) }
+    assertTrue("Expected zero concurrent logging errors, got: $errors", errors.isEmpty())
+
+    val report = HalLogInspector.buildCrashReport(
+      Thread.currentThread(),
+      RuntimeException("Post-stress verification"),
+    )
+    assertTrue(report.contains("Post-stress verification"))
+  }
+
+  @org.junit.Rule
+  @JvmField
+  val composeRule = androidx.compose.ui.test.junit4.createEmptyComposeRule()
+
+  @Test
+  fun `main activity with granted camera permission composes 6 lens capsule without crash`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    org.robolectric.Shadows.shadowOf(app).grantPermissions(
+      android.Manifest.permission.CAMERA,
+      android.Manifest.permission.RECORD_AUDIO,
+    )
+    val cm = app.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+    val shadowCm = org.robolectric.Shadows.shadowOf(cm)
+    listOf("0", "1", "2", "3", "4", "5", "11").forEach { id ->
+      val chars = org.robolectric.shadows.ShadowCameraCharacteristics.newCameraCharacteristics()
+      org.robolectric.Shadows.shadowOf(chars).set(
+        android.hardware.camera2.CameraCharacteristics.LENS_FACING,
+        if (id == "1") android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
+        else android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK,
+      )
+      shadowCm.addCamera(id, chars)
+    }
+
+    androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java).use {
+      composeRule.waitForIdle()
+      importCheckAndAssertTags()
+    }
+  }
+
+  private fun importCheckAndAssertTags() {
+    listOf(
+      "lens_selector_capsule",
+      "lens_pill_4",
+      "lens_pill_3",
+      "lens_pill_0",
+      "lens_pill_2",
+      "lens_pill_5",
+      "lens_pill_1",
+    ).forEach { tag ->
+      composeRule.onNodeWithTag(tag).assertExists()
+    }
   }
 }
